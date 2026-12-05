@@ -35,3 +35,6 @@
 - Runtime/Core: pure logic (VoicePacketCodec, JitterBuffer, VoiceActivityDetector, PcmRingBuffer, LinearResampler)
 - Runtime/Plugins/WebGL/SyncVerseVoice.jslib: browser capture and playback
 - Tools~/compile-check.sh: licence-free compile + tests in the GameCI Docker image
+
+## Status
+- Status (0.1.0 draft, 2026-12-05): compiles on Unity 6000.3 and 2021.3; logic tests pass outside the editor; WebGL jslib tested in headless Chromium; not yet run in the editor or against a server. Editor test steps: docs/MOHAMMED-CHECKLIST.md.
