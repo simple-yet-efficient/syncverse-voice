@@ -67,6 +67,16 @@ scripting define.
 
 ## Status
 
+| | |
+|---|---|
+| Implemented | yes: capture, VAD/push-to-talk, Opus, relay transport, jitter buffer, spatial playback, WebGL bridge, editor menus, sample |
+| Compiles | yes: Unity 6000.3.30f1 and 2021.3.41f1, WebGL / Standalone / Android / iOS players and the editor (licence-free check, below) |
+| Tested (local server) | logic only: 36 EditMode tests outside the editor; the WebGL jslib in headless Chromium with a fake mic. No voice has gone through a server yet |
+| Tested (hosted) | no |
+| Needs PC | yes: two clients talking in the editor + a build, a WebGL build in two tabs, prefab import. See [docs/MOHAMMED-CHECKLIST.md](docs/MOHAMMED-CHECKLIST.md) |
+
+Per part:
+
 | Part | Implemented | Compiles | Tested | Needs editor / device |
 |---|---|---|---|---|
 | Packet codec (`VoicePacketCodec`) | yes | yes | 7 EditMode tests | no |
@@ -80,13 +90,14 @@ scripting define.
 | `VoiceSpeaker` (`OnAudioFilterRead` + spatial) | yes | yes | no | yes: listen test, 3D panning |
 | Desktop microphone (`UnityMicrophoneSource`) | yes | yes | no | yes |
 | Android / iOS permissions | yes | yes (Android, iOS player builds) | no | yes: device |
-| WebGL jslib bridge | yes | C# side yes, JS syntax checked with node | no | yes: WebGL build in Chrome, Firefox, Safari |
+| WebGL jslib bridge | yes | C# side yes | `Tools~/webgl-bridge-test.cjs`: mic capture, read, playback, destroy in headless Chromium (AudioWorklet and ScriptProcessor paths) | yes: real WebGL build in Chrome, Firefox, Safari |
 | Editor menus | yes | yes | no | yes |
 | Sample (`Samples~/VoiceDemo`) | yes | yes | no | yes |
 
 "Compiles" means `Tools~/compile-check.sh` with the GameCI images for Unity 6000.3.30f1 and 2021.3.41f1, for the
 WebGL, Standalone, Android, iOS players and the editor. "Tested" means the EditMode tests ran outside the editor with
-that script: 36 passed on both images.
+that script: 36 passed (on the 6000.3 image; the 2021.3 image has no NUnit, so there it only compiles). Last run
+2026-12-05.
 
 ## Development
 
@@ -103,6 +114,15 @@ docker run --rm -v "$PWD:/pkg" -v "/path/to/syncverse-unity:/sdk" -w /pkg \
 
 The 2021.3 image has no NUnit; mount one and pass `-e NUNIT=/path/nunit.framework.dll`, or it compiles and skips the
 tests. In the editor, the tests are under Window > General > Test Runner > EditMode.
+
+The browser bridge on its own, in headless Chromium with a fake microphone (needs Node and Playwright):
+
+```bash
+PLAYWRIGHT=/path/to/node_modules/playwright CHROME=/path/to/chrome node "Tools~/webgl-bridge-test.cjs"
+```
+
+It drives the jslib functions the way `WebGLVoiceBridge` does, with a stand-in for the wasm heap. It can't tell you
+whether Unity's WebGL build links the file or how the voice sounds.
 
 ## License
 

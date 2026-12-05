@@ -1,7 +1,8 @@
 # Store listings (draft)
 
 Drafts for the Unity Asset Store and OpenUPM. Not submitted. Screenshots, the store account and the final price are
-Mohammed's call.
+Mohammed's call. Do not submit before the editor checks in docs/MOHAMMED-CHECKLIST.md pass: as of 2026-12-05 the
+package compiles and its logic tests pass, but it has not run in the editor.
 
 ## Unity Asset Store
 

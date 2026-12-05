@@ -3,7 +3,9 @@
 ## 0.1.0 (unreleased)
 
 First draft. Compiles against com.syncverse.unity 0.2.0 on Unity 2021.3 and 6000.3 (WebGL, Standalone, Android, iOS,
-editor) and passes its 36 EditMode tests outside the editor. Not yet run inside the editor or on a device.
+editor) and passes its 36 EditMode tests outside the editor (re-checked 2026-12-05). The WebGL jslib also runs in
+headless Chromium with a fake microphone (`Tools~/webgl-bridge-test.cjs`). Not yet run inside the editor or on a
+device; see docs/MOHAMMED-CHECKLIST.md.
 
 - `SyncVerseVoice` drop-in: microphone capture, voice activity detection or push-to-talk, Opus encode, send, and one
   spatial `VoiceSpeaker` per remote player that follows their avatar.
@@ -14,3 +16,4 @@ editor) and passes its 36 EditMode tests outside the editor. Not yet run inside 
   playback, HRTF PannerNode per speaker.
 - Editor: GameObject > SyncVerse > Voice Chat, SyncVerse > Voice > Create Voice Peer Prefab, Validate Setup.
 - Licence-free compile check and test run: `Tools~/compile-check.sh`.
+- Browser bridge test without Unity: `Tools~/webgl-bridge-test.cjs` (Playwright + Chromium).
