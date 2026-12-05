@@ -1,0 +1,37 @@
+# SyncVerse Voice (com.syncverse.voice)
+
+> Unity package: spatial voice chat for SyncVerse multiplayer rooms. Opus (Concentus, managed C#) frames are sent as
+> unreliable view state over the existing SyncVerse room WebSocket; no extra server, works on WebGL through a jslib
+> bridge. Depends on com.syncverse.unity 0.2.0. Unity 2021.3+. MIT (Concentus DLL: Opus BSD-3).
+
+## Setup
+- Install com.syncverse.unity and com.syncverse.voice by git URL in Packages/manifest.json.
+- Add one `SyncVerse.Voice.SyncVerseVoice` component to the scene (GameObject > SyncVerse > Voice Chat).
+- Join a SyncVerse room normally. The component follows `SyncVerseRoom.Current`, spawns the local voice peer prefab
+  `Resources/SyncVerseVoice/VoicePeer`, starts the microphone and plays remote players from their avatar views.
+
+## Main API (namespace SyncVerse.Voice)
+- `SyncVerseVoice.Instance`
+- `Mode`: `TransmitMode.VoiceActivity | PushToTalk | OpenMic`; `PushToTalkHeld` (bool, set from your input); legacy `PushToTalkKey` (default V)
+- `MuteSelf`, `Deafen`, `VadThresholdDb` (-40), `VadHangoverMs` (300)
+- `SetPlayerVolume (ushort playerId, float 0..2)`, `GetPlayerVolume`, `SetPlayerMuted (ushort, bool)`, `IsPlayerMuted`, `IsPlayerSpeaking`
+- `SpatialBlend`, `MinDistance`, `MaxDistance`, `Rolloff`, `OutputMixerGroup`, `ApplyPlaybackSettings ()`
+- `AvatarResolver` (`Func<Player, Transform>`), `AvatarTag`, `MouthOffset`
+- `StartMicrophone ()`, `StopMicrophone ()`, `MicrophoneDevice`, `AutoStartMicrophone`, `MicrophoneState`, `InputLevelDb`
+- events `OnTransmitChanged (bool)`, `OnPlayerSpeakingChanged (ushort, bool)`, `OnMicrophoneError (string)`
+- `Settings` (`VoiceSettings`: SampleRate 16000, FrameMs 20, FramesPerPacket 2, Bitrate 16000, Complexity 5, InbandFec, JitterPrebufferFrames 3, JitterMaxFrames 20, StalePacketMs 1000). Must match on all clients.
+- Seams (set before Start): `Transport` (`IVoiceTransport`, default `RoomRelayTransport`), `CodecFactory` (`IVoiceCodecFactory`, default `ConcentusCodecFactory`), `Microphone` (`IMicrophoneSource`).
+
+## Rules
+- Keep `VoicePeer` the only ISyncVerseObservable on its prefab (view payloads are not framed per component).
+- One SyncVerseVoice per scene. All calls on the main thread.
+- Define `SYNCVERSE_VOICE_NO_CONCENTUS` if the project already contains Concentus.
+- iOS: microphone usage description + "Prepare iOS for Recording". Android: RECORD_AUDIO is requested at mic start.
+- WebGL: audio starts after the first user gesture; the browser provides echo cancellation. Desktop/mobile: none, use headphones.
+
+## Docs
+- README.md: install, usage, status table
+- docs/design.md: architecture decision (room relay vs WebRTC), wire format, bandwidth and billing numbers, server proposal
+- Runtime/Core: pure logic (VoicePacketCodec, JitterBuffer, VoiceActivityDetector, PcmRingBuffer, LinearResampler)
+- Runtime/Plugins/WebGL/SyncVerseVoice.jslib: browser capture and playback
+- Tools~/compile-check.sh: licence-free compile + tests in the GameCI Docker image

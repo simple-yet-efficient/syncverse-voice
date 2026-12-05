@@ -1,0 +1,19 @@
+{
+    "name": "SyncVerse.Voice.Editor",
+    "rootNamespace": "SyncVerse.Voice.Editor",
+    "references": [
+        "SyncVerse",
+        "SyncVerse.Voice"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

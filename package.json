@@ -1,0 +1,34 @@
+{
+  "name": "com.syncverse.voice",
+  "version": "0.1.0",
+  "displayName": "SyncVerse Voice",
+  "description": "Spatial voice chat for SyncVerse rooms. Opus (managed, Concentus) with voice activity detection or push-to-talk, a jitter buffer with loss concealment, per-player mute and volume, and a browser bridge so it also runs in WebGL builds. Packets ride the existing SyncVerse room connection: no extra server, no NAT traversal.",
+  "unity": "2021.3",
+  "documentationUrl": "https://github.com/simple-yet-efficient/syncverse-voice#readme",
+  "changelogUrl": "https://github.com/simple-yet-efficient/syncverse-voice/blob/main/CHANGELOG.md",
+  "licensesUrl": "https://github.com/simple-yet-efficient/syncverse-voice/blob/main/LICENSE.md",
+  "dependencies": {
+    "com.syncverse.unity": "0.2.0",
+    "com.unity.modules.audio": "1.0.0"
+  },
+  "keywords": [
+    "voice",
+    "voip",
+    "voice chat",
+    "opus",
+    "multiplayer",
+    "webgl",
+    "syncverse"
+  ],
+  "author": {
+    "name": "SyncVerse",
+    "url": "https://github.com/simple-yet-efficient"
+  },
+  "samples": [
+    {
+      "displayName": "Voice Demo",
+      "description": "One component that connects, joins a room and shows a mic meter plus per-player volume and mute.",
+      "path": "Samples~/VoiceDemo"
+    }
+  ]
+}
