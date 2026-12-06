@@ -43,6 +43,24 @@ window.run = async function () {
     L.SyncVerseVoice_MicStop();
     out.micStateAfterStop = L.SyncVerseVoice_MicState();
 
+    // Stop while the permission request is pending: it must stay stopped. Then start, stop, start in one go (a UI
+    // toggle): exactly one stream may stay attached and running, every other one must be released.
+    var streams = [], gum = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    navigator.mediaDevices.getUserMedia = function (c) { return gum(c).then(function (s) { streams.push(s); return s; }); };
+    L.SyncVerseVoice_MicStart(1, 1, 1);
+    L.SyncVerseVoice_MicStop();
+    await sleep(600);
+    out.stoppedDuringPrompt = L.SyncVerseVoice_MicState() === 0 && SVV.mic.stream === null;
+    L.SyncVerseVoice_MicStart(1, 1, 1);
+    L.SyncVerseVoice_MicStop();
+    L.SyncVerseVoice_MicStart(1, 1, 1);
+    for (var w = 0; w < 50 && L.SyncVerseVoice_MicState() === 1; w++) await sleep(100);
+    await sleep(300);
+    // Every stream but the attached one must be released (a leaked one keeps the browser's mic indicator on).
+    out.restartRunning = L.SyncVerseVoice_MicState() === 2 && !!SVV.mic.stream && SVV.mic.stream.getTracks()[0].readyState === "live" &&
+        streams.length === 3 && streams.every(function (s) { return s === SVV.mic.stream || s.getTracks().every(function (t) { return t.readyState === "ended"; }); });
+    L.SyncVerseVoice_MicStop();
+
     for (var j = 0; j < 4800; j++) HEAPF32[j] = Math.sin(j / 10) * 0.2;
     L.SyncVerseVoice_OutCreate(7);
     L.SyncVerseVoice_OutSetParams(7, 0.8, 1, 1, 30);
@@ -82,6 +100,8 @@ window.run = async function () {
             ["mic samples are not silence", r.micPeak > 0.01],
             ["MicRead honours the offset", r.untouchedBefore],
             ["mic stops", r.micStateAfterStop === 0],
+            ["stop during the prompt stays stopped", r.stoppedDuringPrompt],
+            ["stop + start runs once", r.restartRunning],
             ["push counts as buffered", r.bufferedAfterPush === 4800],
             ["player drains", r.bufferedLater < 4800],
             ["destroy forgets the speaker", r.bufferedAfterDestroy === 0],

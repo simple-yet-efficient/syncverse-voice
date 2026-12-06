@@ -41,6 +41,9 @@ namespace SyncVerse.Voice {
 
         public void Update (SyncVerseRoom current) {
             if (current != room) {
+                // The SDK keeps views we owned in the scene after a disconnect (WasMine). Our peer is useless in any
+                // other room, and a stale one would be counted as this player's view, so remove it here.
+                if (localPeer != null && (room == null || !room.IsJoined)) UnityEngine.Object.Destroy (localPeer.gameObject);
                 room = current;
                 localPeer = null;
                 spawnRequested = false;

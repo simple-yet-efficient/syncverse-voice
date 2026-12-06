@@ -17,3 +17,12 @@ device; see docs/MOHAMMED-CHECKLIST.md.
 - Editor: GameObject > SyncVerse > Voice Chat, SyncVerse > Voice > Create Voice Peer Prefab, Validate Setup.
 - Licence-free compile check and test run: `Tools~/compile-check.sh`.
 - Browser bridge test without Unity: `Tools~/webgl-bridge-test.cjs` (Playwright + Chromium).
+
+Fixes found while adding voice to the Hot Potato demo:
+
+- `RoomRelayTransport` destroys this player's `VoicePeer` when the room goes away. The SDK keeps views you owned in
+  the scene after a disconnect, so every leave and rejoin left one more peer object behind.
+- Leaving a room now raises `OnPlayerSpeakingChanged (id, false)` for anyone who was speaking, so speaking
+  indicators don't stay lit.
+- `StopMicrophone` resets the level, so `InputLevelDb` reads silence instead of the last frame before the stop.
+- The bridge test also covers stopping during the permission prompt and a quick stop + start.

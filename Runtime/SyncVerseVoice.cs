@@ -148,6 +148,7 @@ namespace SyncVerse.Voice {
             Microphone?.Stop ();
             captureResampler = null;
             captureRing?.Clear ();
+            vad.Reset (); // the level meter reads silence instead of the last frame
             EndTransmission ();
         }
 
@@ -333,7 +334,11 @@ namespace SyncVerse.Voice {
         void ClearSpeakers () {
             foreach (var s in speakers.Values) if (s != null) Destroy (s.gameObject);
             speakers.Clear ();
+            // Leaving a room mid-sentence: tell listeners those players stopped, or their indicators stay lit.
+            scratchIds.Clear ();
+            foreach (var pair in speaking) if (pair.Value) scratchIds.Add (pair.Key);
             speaking.Clear ();
+            for (int i = 0; i < scratchIds.Count; i++) OnPlayerSpeakingChanged?.Invoke (scratchIds[i], false);
         }
 
         void ResolveTarget (VoiceSpeaker speaker) {
