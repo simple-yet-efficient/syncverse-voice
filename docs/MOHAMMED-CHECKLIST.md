@@ -104,6 +104,16 @@ checks 4.2 and 4.3 with the editor. Note CPU use if the phone gets warm (Concent
 Asset Store key images (Publisher Portal): icon 160×160, card 420×280, cover 1950×1300, social 1200×630. A
 30-second video with sound (two people talking, one walking away) sells this package better than stills.
 
+## 7b. Voice Pro (needs a SyncVerse Cloud project with Voice Pro enabled)
+
+| # | Do | Expect |
+|---|---|---|
+| 1 | WebGL build, `SyncVerseVoice.Tier = Pro` before joining, App ID of a Voice Pro project; open two tabs | `ProPhase` Connected, both tabs hear each other, F12 shows livekit-client loaded from jsdelivr with no SRI error |
+| 2 | Walk one avatar away | volume drops and pans |
+| 3 | Disable Voice Pro for the project in the dashboard, rejoin | `OnProVoiceError` voice_disabled, `OnTierChanged` Simple, Simple voice works |
+| 4 | Set Tier = Pro after joining and waiting 60 s | invalid_ticket, falls back to Simple (documented limit) |
+| 5 | Native: follow [pro-native.md](pro-native.md) | editor + build talk over Pro |
+
 ## 8. Send back to Ahmed
 
 - The tables from sections 4 and 5 with pass/fail per line, Unity version, browsers used.
@@ -115,4 +125,4 @@ Asset Store key images (Publisher Portal): icon 160×160, card 420×280, cover 1
 - Fixes, if any, as a pushed branch on `syncverse-voice`.
 - Decisions: Asset Store price (draft says free), publishing under the SyE publisher account, when repos go public.
 
-No secrets are needed for this package.
+Simple needs no secrets. Pro needs only the App ID of a project with Voice Pro enabled (public, not a secret).

@@ -50,6 +50,35 @@ Platform notes:
 SyncVerse > Voice > Validate Setup checks the prefab and scene. If the packaged prefab does not import in your Unity
 version, SyncVerse > Voice > Create Voice Peer Prefab builds one in `Assets/Resources` and the transport uses it.
 
+## Tiers
+
+| | Simple (default) | Pro |
+|---|---|---|
+| Transport | Opus packets over the room connection | WebRTC through the SyncVerse voice server (LiveKit) |
+| Extra server | none | SyncVerse Cloud with Voice Pro enabled for the project |
+| Echo cancellation | WebGL only (browser) | everywhere WebRTC runs (browser, LiveKit SDK APM) |
+| Platforms | all | WebGL now; native players and the editor with the LiveKit Unity SDK (draft, see [docs/pro-native.md](docs/pro-native.md)) |
+
+```csharp
+voice.Tier = VoiceTier.Pro;          // set before joining: the first token needs the room ticket (~30 s)
+voice.FallbackToSimple = true;       // default: if Pro is refused or not connected within 10 s, use Simple
+voice.OnTierChanged += tier => Debug.Log ("voice tier " + tier);
+voice.OnProVoiceError += e => Debug.Log ("Pro voice: " + e);   // e.g. voice_disabled, voice_minutes_exhausted
+```
+
+In Pro the component skips its own capture, codec and jitter buffer and drives an `IProVoiceBackend`. Tokens come from
+`POST {ApiUrl}/voice/token` (default `https://syncverse.aqaddoura.com/api`) with `{appId, ticket, playerId}` for the
+first one, where the ticket is `SyncVerseRoom.Current.Info.Ticket`, and `{appId, session}` afterwards. The App ID is
+`SyncVerseVoice.AppId` or, if that is empty, the one in SyncVerseSettings. Push-to-talk, `MuteSelf`, `Deafen`,
+per-player volume and mute, avatar positions and `OnPlayerSpeakingChanged` behave the same in both tiers.
+
+On WebGL, livekit-client 2.24.1 is loaded on first use from
+`https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.js`, checked against the SRI hash
+`sha384-GpoGEkJlx2sLomFuCCD/fOOaQojhrcwfW03ncXAYsWGWrC3G72awbt2c21WDrOvH`. To self-host it, call
+`WebGLProVoiceBridge.SetLibrary (url, integrity)` or set `ProBackend = new WebGLProVoiceBackend (url, integrity)`
+before Start. A page that already defines `window.LivekitClient` skips the download. The project's allowed origins
+must include the page's origin.
+
 ## How it works
 
 Microphone → 16 kHz → 20 ms frames → voice activity detection → Opus (Concentus, managed C#) → two frames per packet
@@ -74,6 +103,7 @@ scripting define.
 | Tested (local server) | logic only: 36 EditMode tests outside the editor; the WebGL jslib in headless Chromium with a fake mic. No voice has gone through a server yet |
 | Tested (hosted) | no |
 | Needs PC | yes: two clients talking in the editor + a build, a WebGL build in two tabs, prefab import. See [docs/MOHAMMED-CHECKLIST.md](docs/MOHAMMED-CHECKLIST.md) |
+| Pro tier | draft: token flow, fallback, WebGL backend and a LiveKit native backend written and compiled; tested only outside Unity (below). No Pro call has been made yet |
 
 Per part:
 
@@ -93,11 +123,15 @@ Per part:
 | WebGL jslib bridge | yes | C# side yes | `Tools~/webgl-bridge-test.cjs`: mic capture, read, playback, destroy in headless Chromium (AudioWorklet and ScriptProcessor paths) | yes: real WebGL build in Chrome, Firefox, Safari |
 | Editor menus | yes | yes | no | yes |
 | Sample (`Samples~/VoiceDemo`) | yes | yes | no | yes |
+| Pro: token client, JSON, tier/fallback state machine | yes | yes | 32 EditMode tests | no |
+| Pro: `SyncVerseVoice` Pro path (`SyncVerseVoice.Pro.cs`) | yes | yes | no | yes: Pro join, fallback to Simple |
+| Pro: WebGL jslib (`SyncVerseVoicePro.jslib`) | yes | C# side yes | `Tools~/webgl-pro-test.cjs`: real livekit-client loads with SRI, wrong hash refused, stub room: mic options, panner, z flip, player mapping, speaking, deafen | yes: WebGL build in two tabs against Voice Pro |
+| Pro: LiveKit native backend (`SYNCVERSE_VOICE_LIVEKIT`) | draft | yes, against the LiveKit Unity SDK 2.1.1 source | no | yes: install the SDK, editor + build + phone ([docs/pro-native.md](docs/pro-native.md)) |
 
 "Compiles" means `Tools~/compile-check.sh` with the GameCI images for Unity 6000.3.30f1 and 2021.3.41f1, for the
 WebGL, Standalone, Android, iOS players and the editor. "Tested" means the EditMode tests ran outside the editor with
-that script: 36 passed (on the 6000.3 image; the 2021.3 image has no NUnit, so there it only compiles). Last run
-2026-12-05.
+that script: 68 passed on the 6000.3 image, 2026-12-06 (the 2021.3 image has no NUnit, so there it only compiles).
+With the LiveKit Unity SDK source mounted at `/livekit`, the script also compiles the native Pro backend.
 
 ## Development
 
@@ -123,6 +157,12 @@ PLAYWRIGHT=/path/to/node_modules/playwright CHROME=/path/to/chrome node "Tools~/
 
 It drives the jslib functions the way `WebGLVoiceBridge` does, with a stand-in for the wasm heap. It can't tell you
 whether Unity's WebGL build links the file or how the voice sounds.
+
+The Pro jslib the same way (`OFFLINE=1` skips the two checks that download livekit-client from jsdelivr):
+
+```bash
+PLAYWRIGHT=/path/to/node_modules/playwright CHROME=/path/to/chrome node "Tools~/webgl-pro-test.cjs"
+```
 
 ## License
 

@@ -16,11 +16,12 @@ namespace SyncVerse.Voice {
     /// Drop-in voice chat for a SyncVerse room. Put one on a GameObject in your scene; it follows
     /// <see cref="SyncVerseRoom.Current"/>, captures the microphone, encodes Opus, sends through
     /// <see cref="Transport"/> and plays every other player through a spatial <see cref="VoiceSpeaker"/> that
-    /// follows their avatar.
+    /// follows their avatar. With <see cref="Tier"/> = Pro it uses WebRTC through the SyncVerse voice server instead
+    /// (Runtime/Pro/SyncVerseVoice.Pro.cs).
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu ("SyncVerse/Voice/SyncVerse Voice")]
-    public sealed class SyncVerseVoice : MonoBehaviour {
+    public sealed partial class SyncVerseVoice : MonoBehaviour {
         public static SyncVerseVoice Instance { get; private set; }
 
         [Header ("Transmit")]
@@ -125,6 +126,7 @@ namespace SyncVerse.Voice {
 
         void OnDestroy () {
             if (Instance == this) Instance = null;
+            DisposePro ();
             Microphone?.Stop ();
             if (Transport != null) {
                 Transport.PacketReceived -= HandlePacket;
@@ -155,6 +157,7 @@ namespace SyncVerse.Voice {
         public void SetPlayerVolume (ushort playerId, float volume) {
             volumes[playerId] = Mathf.Clamp (volume, 0f, 2f);
             if (speakers.TryGetValue (playerId, out var s) && s != null) { s.Volume = volumes[playerId]; s.ApplyAudio (Snapshot ()); }
+            ApplyProPlayer (playerId);
         }
 
         public float GetPlayerVolume (ushort playerId) {
@@ -168,6 +171,7 @@ namespace SyncVerse.Voice {
                 if (mute) s.Jitter.Reset ();
                 s.ApplyAudio (Snapshot ());
             }
+            ApplyProPlayer (playerId);
         }
 
         public bool IsPlayerMuted (ushort playerId) {
@@ -175,6 +179,7 @@ namespace SyncVerse.Voice {
         }
 
         public bool IsPlayerSpeaking (ushort playerId) {
+            if (UsingPro) return proSpeakingSet.Contains (playerId);
             return speakers.TryGetValue (playerId, out var s) && s != null && s.IsSpeaking;
         }
 
@@ -188,6 +193,7 @@ namespace SyncVerse.Voice {
 
         void Update () {
             var current = SyncVerseRoom.Current;
+            if (UpdatePro (current)) return;
             if (current != room) {
                 room = current;
                 ClearSpeakers ();
