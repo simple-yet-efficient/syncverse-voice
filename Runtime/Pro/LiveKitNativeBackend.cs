@@ -10,8 +10,12 @@ namespace SyncVerse.Voice {
 
     /// <summary>
     /// Pro voice on native players and in the editor through the LiveKit Unity SDK (io.livekit.livekit-sdk 2.1.x).
-    /// Compiled only with the SYNCVERSE_VOICE_LIVEKIT define (see docs/pro-native.md). DRAFT: written against the SDK
-    /// source, not yet run on a device.
+    /// Compiled only with the SYNCVERSE_VOICE_LIVEKIT define (see docs/pro-native.md).
+    /// UNSUPPORTED DRAFT: it compiles against the SDK source but has never run on a device or in the editor. Do not
+    /// ship it; WebGL is the only supported Pro platform.
+    /// Same rules as the WebGL backend: auto-subscribe off and only remote microphone audio subscribed; a participant
+    /// plays only when it is a known player (identity <c>p:&lt;n&gt;</c> matching <c>sv.player</c>) that
+    /// <see cref="SetPlayerParams"/> configured; the microphone is unpublished and the device released while muted.
     /// Capture: <see cref="MicrophoneSource"/> with WebRTC AEC/NS/AGC. Playback: one <see cref="AudioStream"/> per remote
     /// participant into a 3D <see cref="AudioSource"/> placed at the player's avatar, so Unity's own spatializer and
     /// AudioListener do the panning.
@@ -34,7 +38,8 @@ namespace SyncVerse.Voice {
 
         sealed class PlayerParams {
             public float Volume = 1f, SpatialBlend = 1f, Min = 1f, Max = 30f;
-            public bool Muted;
+            /// <summary>Muted until SetPlayerParams says otherwise (players not in the game room stay silent).</summary>
+            public bool Muted = true;
             public Vector3 Position;
             public bool HasPosition;
         }
@@ -42,10 +47,12 @@ namespace SyncVerse.Voice {
         Room room;
         ConnectInstruction connecting;
         PublishTrackInstruction publishing;
+        LocalAudioTrack publishingTrack;
         MicrophoneSource mic;
         LocalAudioTrack micTrack;
         GameObject root;
-        bool wantMic, micPublished, micMuted, deafen;
+        GameObject micObject;
+        bool wantMic, micPublished, deafen;
         MicrophoneState micState = MicrophoneState.Stopped;
         AsyncOperation micPermission;
 
@@ -55,6 +62,7 @@ namespace SyncVerse.Voice {
 
         public ProVoiceState State { get; private set; } = ProVoiceState.Idle;
         public string Error { get; private set; } = "";
+        public string DisconnectReason { get; private set; } = "";
         public MicrophoneState MicState => micState;
 
         public void Connect (ProVoiceToken token) {
@@ -66,31 +74,35 @@ namespace SyncVerse.Voice {
                 UnityEngine.Object.DontDestroyOnLoad (root);
             }
             room = new Room ();
+            room.TrackPublished += OnTrackPublished;
             room.TrackSubscribed += OnTrackSubscribed;
             room.TrackUnsubscribed += OnTrackUnsubscribed;
             room.ParticipantDisconnected += OnParticipantDisconnected;
             room.ParticipantAttributesChanged += OnAttributesChanged;
             room.ActiveSpeakersChanged += OnActiveSpeakersChanged;
-            room.Disconnected += OnDisconnected;
+            room.DisconnectedWithReason += OnDisconnected;
             Error = "";
+            DisconnectReason = "";
             State = ProVoiceState.Connecting;
-            connecting = room.Connect (token.Url, token.Token, new RoomOptions { AutoSubscribe = true, Dynacast = false, AdaptiveStream = false });
+            connecting = room.Connect (token.Url, token.Token, new RoomOptions { AutoSubscribe = false, Dynacast = false, AdaptiveStream = false });
         }
 
         public void Disconnect () {
             connecting = null;
             publishing = null;
+            publishingTrack = null;
             StopMic ();
             foreach (var r in remotes.Values) DestroyRemote (r);
             remotes.Clear ();
             speaking.Clear ();
             if (room != null) {
+                room.TrackPublished -= OnTrackPublished;
                 room.TrackSubscribed -= OnTrackSubscribed;
                 room.TrackUnsubscribed -= OnTrackUnsubscribed;
                 room.ParticipantDisconnected -= OnParticipantDisconnected;
                 room.ParticipantAttributesChanged -= OnAttributesChanged;
                 room.ActiveSpeakersChanged -= OnActiveSpeakersChanged;
-                room.Disconnected -= OnDisconnected;
+                room.DisconnectedWithReason -= OnDisconnected;
                 try { room.Disconnect (); } catch (Exception e) { Debug.LogWarning ("[SyncVerse Voice] LiveKit disconnect: " + e.Message); }
                 room = null;
             }
@@ -133,16 +145,25 @@ namespace SyncVerse.Voice {
                     Error = "LiveKit connect failed";
                 } else {
                     State = ProVoiceState.Connected;
-                    // Tracks published before we joined arrive as TrackSubscribed too; nothing else to replay.
+                    // Auto-subscribe is off: subscribe to the microphones already published.
+                    foreach (var participant in room.RemoteParticipants.Values) {
+                        foreach (var publication in participant.Tracks.Values) Subscribe (publication);
+                    }
                 }
             }
             if (publishing != null && publishing.IsDone) {
-                if (publishing.IsError) {
+                var track = publishingTrack;
+                bool failed = publishing.IsError;
+                publishing = null;
+                publishingTrack = null;
+                if (track != micTrack) {
+                    // Muted (or reconnected) while publishing: take the stale track down again.
+                    if (!failed && room != null) { try { room.LocalParticipant.UnpublishTrack (track, true); } catch (Exception) { } }
+                } else if (failed) {
                     Debug.LogWarning ("[SyncVerse Voice] LiveKit: publishing the microphone failed");
                     micState = MicrophoneState.Failed;
                     StopMic ();
                 } else micPublished = true;
-                publishing = null;
             }
             UpdateMic ();
             foreach (var r in remotes.Values) {
@@ -160,6 +181,13 @@ namespace SyncVerse.Voice {
 
         void UpdateMic () {
             if (State != ProVoiceState.Connected || room == null) return;
+            if (!wantMic) {
+                // Muted: unpublish and release the device (no recording indicator, no capture while silent).
+                if (micTrack != null || mic != null) StopMic ();
+                if (micState == MicrophoneState.Failed) micState = MicrophoneState.Stopped; // asking again later is allowed
+                micPermission = null;
+                return;
+            }
             if (wantMic && micTrack == null && micState != MicrophoneState.Failed) {
                 if (!Application.HasUserAuthorization (UserAuthorization.Microphone)) {
                     if (micPermission == null) {
@@ -173,17 +201,17 @@ namespace SyncVerse.Voice {
                 }
                 StartMic ();
             }
-            if (micTrack != null && micPublished) {
-                // SetMute is a default interface method on ILocalTrack.
-                if (micMuted != !wantMic) ((ILocalTrack) micTrack).SetMute (micMuted = !wantMic);
-                micState = wantMic ? MicrophoneState.Running : MicrophoneState.Stopped;
-            }
+            if (micTrack != null && micPublished) micState = MicrophoneState.Running;
         }
 
         void StartMic () {
             try {
                 var processing = AudioProcessingOptions.Default;
-                mic = new MicrophoneSource (MicrophoneDevice, root, processing);
+                // A fresh object per capture: MicrophoneSource.Stop removes its components in a coroutine, which must
+                // not hit the next capture's.
+                micObject = new GameObject ("Microphone");
+                micObject.transform.SetParent (root.transform, false);
+                mic = new MicrophoneSource (MicrophoneDevice, micObject, processing);
                 mic.Start ();
                 micTrack = LocalAudioTrack.CreateAudioTrack ("microphone", mic, room);
                 var options = new TrackPublishOptions {
@@ -191,6 +219,7 @@ namespace SyncVerse.Voice {
                     Source = TrackSource.SourceMicrophone,
                 };
                 publishing = room.LocalParticipant.PublishTrack (micTrack, options);
+                publishingTrack = micTrack;
                 micState = MicrophoneState.Requesting;
             } catch (Exception e) {
                 Debug.LogWarning ("[SyncVerse Voice] LiveKit microphone: " + e.Message);
@@ -205,22 +234,48 @@ namespace SyncVerse.Voice {
             }
             micTrack = null;
             micPublished = false;
-            micMuted = false;
             if (mic != null) {
                 try { mic.Stop (); mic.Dispose (); } catch (Exception) { }
                 mic = null;
+            }
+            if (micObject != null) {
+                UnityEngine.Object.Destroy (micObject, 1f); // after the Stop coroutine has run
+                micObject = null;
             }
             if (micState != MicrophoneState.Failed) micState = MicrophoneState.Stopped;
         }
 
         // --- remote audio ---
 
+        /// <summary>Known players only (see <see cref="ProVoiceRules.TryParsePlayer"/>); 0 = unknown, kept muted.</summary>
         static bool TryPlayerId (Participant p, out ushort id) {
             id = 0;
-            return p != null && p.Attributes != null && p.Attributes.TryGetValue (PlayerAttribute, out var s) && ushort.TryParse (s, out id) && id != 0;
+            if (p == null) return false;
+            string attribute = null;
+            if (p.Attributes != null) p.Attributes.TryGetValue (PlayerAttribute, out attribute);
+            return ProVoiceRules.TryParsePlayer (p.Identity, attribute, out id);
+        }
+
+        static bool IsMicAudio (TrackPublication publication) {
+            return publication != null && publication.Kind == TrackKind.KindAudio && publication.Source == TrackSource.SourceMicrophone;
+        }
+
+        /// <summary>Auto-subscribe is off: microphone audio only, never video, screen share or data.</summary>
+        static void Subscribe (TrackPublication publication) {
+            if (publication is RemoteTrackPublication remote && IsMicAudio (remote)) {
+                try { remote.SetSubscribed (true); } catch (Exception e) { Debug.LogWarning ("[SyncVerse Voice] LiveKit subscribe: " + e.Message); }
+            }
+        }
+
+        void OnTrackPublished (RemoteTrackPublication publication, RemoteParticipant participant) {
+            Subscribe (publication);
         }
 
         void OnTrackSubscribed (IRemoteTrack track, RemoteTrackPublication publication, RemoteParticipant participant) {
+            if (!IsMicAudio (publication)) {
+                try { publication?.SetSubscribed (false); } catch (Exception) { }
+                return;
+            }
             if (!(track is RemoteAudioTrack audio) || root == null) return;
             if (remotes.TryGetValue (participant.Identity, out var old)) DestroyRemote (old);
             TryPlayerId (participant, out var playerId);
@@ -254,7 +309,9 @@ namespace SyncVerse.Voice {
         }
 
         void OnAttributesChanged (Participant participant) {
-            if (remotes.TryGetValue (participant.Identity, out var r) && TryPlayerId (participant, out var id) && id != r.PlayerId) {
+            if (!remotes.TryGetValue (participant.Identity, out var r)) return;
+            TryPlayerId (participant, out var id); // 0 when it no longer checks out: muted
+            if (id != r.PlayerId) {
                 r.PlayerId = id;
                 Apply (r);
             }
@@ -268,8 +325,25 @@ namespace SyncVerse.Voice {
             }
         }
 
-        void OnDisconnected (Room r) {
+        void OnDisconnected (Room r, LiveKit.Proto.DisconnectReason reason) {
+            DisconnectReason = ReasonName (reason);
             if (State == ProVoiceState.Connected) State = ProVoiceState.Disconnected;
+        }
+
+        /// <summary>The protocol name (DUPLICATE_IDENTITY ...), as the WebGL backend reports it.</summary>
+        static string ReasonName (LiveKit.Proto.DisconnectReason reason) {
+            switch (reason) {
+                case LiveKit.Proto.DisconnectReason.ClientInitiated: return "CLIENT_INITIATED";
+                case LiveKit.Proto.DisconnectReason.DuplicateIdentity: return "DUPLICATE_IDENTITY";
+                case LiveKit.Proto.DisconnectReason.ServerShutdown: return "SERVER_SHUTDOWN";
+                case LiveKit.Proto.DisconnectReason.ParticipantRemoved: return "PARTICIPANT_REMOVED";
+                case LiveKit.Proto.DisconnectReason.RoomDeleted: return "ROOM_DELETED";
+                case LiveKit.Proto.DisconnectReason.StateMismatch: return "STATE_MISMATCH";
+                case LiveKit.Proto.DisconnectReason.JoinFailure: return "JOIN_FAILURE";
+                case LiveKit.Proto.DisconnectReason.SignalClose: return "SIGNAL_CLOSE";
+                case LiveKit.Proto.DisconnectReason.RoomClosed: return "ROOM_CLOSED";
+                default: return "UNKNOWN_REASON";
+            }
         }
 
         void Apply (Remote r) {

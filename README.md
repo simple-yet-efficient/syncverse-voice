@@ -4,7 +4,7 @@ Voice chat for [SyncVerse](https://github.com/simple-yet-efficient/syncverse-uni
 other from their avatars' positions. It runs on Windows, macOS, Linux, Android, iOS and WebGL, and it needs no extra
 server: Opus packets travel over the room connection SyncVerse already has.
 
-Version 0.1.0 is a draft. It compiles and its codec tests pass, but nobody has spoken into it yet. See the status
+Version 0.2.0 is a draft. It compiles and its codec tests pass, but nobody has spoken into it yet. See the status
 table.
 
 ## Install
@@ -57,20 +57,58 @@ version, SyncVerse > Voice > Create Voice Peer Prefab builds one in `Assets/Reso
 | Transport | Opus packets over the room connection | WebRTC through the SyncVerse voice server (LiveKit) |
 | Extra server | none | SyncVerse Cloud with Voice Pro enabled for the project |
 | Echo cancellation | WebGL only (browser) | everywhere WebRTC runs (browser, LiveKit SDK APM) |
-| Platforms | all | WebGL now; native players and the editor with the LiveKit Unity SDK (draft, see [docs/pro-native.md](docs/pro-native.md)) |
+| Platforms | all | **WebGL only.** The native backend for players and the editor (LiveKit Unity SDK) is an unsupported draft that has never run on a device, see [docs/pro-native.md](docs/pro-native.md) |
+| Media | voice packets only | microphone audio only: clients subscribe to remote microphone tracks and nothing else, and the voice server removes any participant that publishes video, screen share or data |
 
 ```csharp
-voice.Tier = VoiceTier.Pro;          // set before joining: the first token needs the room ticket (~30 s)
-voice.FallbackToSimple = true;       // default: if Pro is refused or not connected within 10 s, use Simple
-voice.OnTierChanged += tier => Debug.Log ("voice tier " + tier);
-voice.OnProVoiceError += e => Debug.Log ("Pro voice: " + e);   // e.g. voice_disabled, voice_minutes_exhausted
+voice.Tier = VoiceTier.Pro;          // your preference; the room decides (below). Never changed by the component.
+voice.FallbackToSimple = true;       // default: if Pro gives up in a room, use Simple in that room
+voice.OnTierChanged += tier => Debug.Log ("voice tier " + tier + ", preferred " + voice.Tier);
+voice.OnProVoiceError += e => Debug.Log ("Pro voice: " + e);   // e.g. voice_disabled, disconnected: DUPLICATE_IDENTITY
+Debug.Log (voice.ActiveTier);        // the tier running now
 ```
 
-In Pro the component skips its own capture, codec and jitter buffer and drives an `IProVoiceBackend`. Tokens come from
-`POST {ApiUrl}/voice/token` (default `https://syncverse.aqaddoura.com/api`) with `{appId, ticket, playerId}` for the
-first one, where the ticket is `SyncVerseRoom.Current.Info.Ticket`, and `{appId, session}` afterwards. The App ID is
-`SyncVerseVoice.AppId` or, if that is empty, the one in SyncVerseSettings. Push-to-talk, `MuteSelf`, `Deafen`,
-per-player volume and mute, avatar positions and `OnPlayerSpeakingChanged` behave the same in both tiers.
+**Tier rules.** The room decides, so everyone in a room uses the same path:
+
+- The room property `sv.voice` is `"pro"` or `"simple"`. The master client writes its own `Tier` there when the room has
+  none (on join, and when it becomes master; turn off `PublishRoomTier` to manage the property yourself). Every
+  client follows the room's value, and uses its own `Tier` only while the room has none.
+- `Tier` is a preference and is never overwritten. `ActiveTier` (read-only) is what runs: the room's tier, or Simple
+  after a Pro fallback in this room (`ProFellBack`).
+- Pro clients also play Simple packets, so a player who had to fall back is still heard by everyone. (A Simple client
+  does not hear Pro, which is why the room decides.)
+- A fallback lasts for the current room only. The next room starts from its `sv.voice` (or `Tier`) again.
+
+**Retries.** Retryable failures (`rate_limited`, `voice_unavailable`, `voice_ccu_full`, `voice_platform_full`, network
+errors, proxy 5xx, connect failures and the 10 s connect timeout) are retried with exponential backoff and full
+jitter: attempt *n* waits a random time in [0, min(30 s, 1 s × 2^n)), never less than the server's `Retry-After`, at
+most 6 times (about a minute). Only then, or on a non-retryable error (`voice_disabled`, `not_in_room`, `room_gone`,
+`voice_minutes_exhausted`, `origin_not_allowed`, ...), does Pro give up, and with `FallbackToSimple` switch to Simple
+for this room. `invalid_grant` / `invalid_ticket` get one fresh grant first; `invalid_session` drops the session and
+gets one fresh grant. A connection that drops reconnects with the voice session after a random 0 to 3 s, so a voice
+server restart does not bring every client back at once. Pro stops for good, with no reconnect and no fallback, when
+LiveKit ends the session with `DUPLICATE_IDENTITY` (the same player connected elsewhere), `PARTICIPANT_REMOVED`,
+`ROOM_DELETED`, or when the API answers `voice_kicked`; `ProPhase` is then `Stopped`.
+
+**Tokens.** In Pro the component skips its own capture, codec and jitter buffer and drives an `IProVoiceBackend`.
+Tokens come from `POST {ApiUrl}/voice/token` (default `https://syncverse.aqaddoura.com/api`). A new token without a
+session is asked for with `{appId, grant}`, where the grant is a short-lived, single-use credential the room server
+signs for the joined player (`SyncVerseRoom.RequestVoiceGrant`, SDK 0.3.0 or newer). With an older SDK (0.2.x), or when
+the room server issues no grant within 3 s (`GrantTimeoutSeconds`), it sends `{appId, ticket}` with the room ticket,
+which the API accepts only while the player who joined with it is still in the room. Renewals send
+`{appId, session}`. No player id is sent: the API reads it from signed data, and the media identity is
+`p:<playerId>`. The App ID is `SyncVerseVoice.AppId` or, if that is empty, the one in SyncVerseSettings. Push-to-talk,
+`MuteSelf`, `Deafen`, per-player volume and mute, avatar positions and `OnPlayerSpeakingChanged` behave the same in
+both tiers.
+
+**Who is heard.** A voice participant plays only when its media identity is `p:<n>` and its `sv.player` attribute
+(set by the API from signed data) is the same `n`, and only while player `n` is in your game room. Anyone else is
+muted and never reported as speaking, on every backend. Per-player mutes therefore follow the media identity, which a
+client cannot choose.
+
+**Microphone.** `IsTransmitting` is true in Pro only when the microphone permission was granted and the track is
+live; a denied permission raises `OnMicrophoneError`. Muting (push-to-talk released, `MuteSelf`) releases the device
+on WebGL (livekit-client `stopMicTrackOnMute`), so the browser's recording indicator goes off.
 
 On WebGL, livekit-client 2.24.1 is loaded on first use from
 `https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.js`, checked against the SRI hash
@@ -103,7 +141,7 @@ scripting define.
 | Tested (local server) | logic only: 36 EditMode tests outside the editor; the WebGL jslib in headless Chromium with a fake mic. No voice has gone through a server yet |
 | Tested (hosted) | no |
 | Needs PC | yes: two clients talking in the editor + a build, a WebGL build in two tabs, prefab import. See [docs/MOHAMMED-CHECKLIST.md](docs/MOHAMMED-CHECKLIST.md) |
-| Pro tier | draft: token flow, fallback, WebGL backend and a LiveKit native backend written and compiled; tested only outside Unity (below). No Pro call has been made yet |
+| Pro tier | draft: token flow (grant / ticket / session), retries with backoff, room-level tier, WebGL backend written, compiled and tested outside Unity (below). The native backend is an unsupported draft. No Pro call has been made from Unity yet |
 
 Per part:
 
@@ -123,14 +161,14 @@ Per part:
 | WebGL jslib bridge | yes | C# side yes | `Tools~/webgl-bridge-test.cjs`: mic capture, read, playback, destroy in headless Chromium (AudioWorklet and ScriptProcessor paths) | yes: real WebGL build in Chrome, Firefox, Safari |
 | Editor menus | yes | yes | no | yes |
 | Sample (`Samples~/VoiceDemo`) | yes | yes | no | yes |
-| Pro: token client, JSON, tier/fallback state machine | yes | yes | 32 EditMode tests | no |
-| Pro: `SyncVerseVoice` Pro path (`SyncVerseVoice.Pro.cs`) | yes | yes | no | yes: Pro join, fallback to Simple |
-| Pro: WebGL jslib (`SyncVerseVoicePro.jslib`) | yes | C# side yes | `Tools~/webgl-pro-test.cjs`: real livekit-client loads with SRI, wrong hash refused, stub room: mic options, panner, z flip, player mapping, speaking, deafen | yes: WebGL build in two tabs against Voice Pro |
-| Pro: LiveKit native backend (`SYNCVERSE_VOICE_LIVEKIT`) | draft | yes, against the LiveKit Unity SDK 2.1.1 source | no | yes: install the SDK, editor + build + phone ([docs/pro-native.md](docs/pro-native.md)) |
+| Pro: token client, JSON, retry policy, tier selection, state machine | yes | yes | 112 EditMode tests (backoff bounds, non-retryable stops, final disconnect reasons, room tier, fallback per room, identity rules, transmit state) | no |
+| Pro: `SyncVerseVoice` Pro path (`SyncVerseVoice.Pro.cs`) | yes | yes | no | yes: Pro join, room tier, fallback to Simple, Pro hearing Simple |
+| Pro: WebGL jslib (`SyncVerseVoicePro.jslib`) | yes | C# side yes | `Tools~/webgl-pro-test.cjs`: real livekit-client loads with SRI, wrong hash refused, its enums match; stub room: autoSubscribe off, microphone-only subscriptions, unknown participants muted, mic options and release on mute, panner, z flip, speaking, deafen, disconnect reason, two quick connects | yes: WebGL build in two tabs against Voice Pro |
+| Pro: LiveKit native backend (`SYNCVERSE_VOICE_LIVEKIT`) | unsupported draft | yes, against the LiveKit Unity SDK 2.1.1 source | no, never run | yes: install the SDK, editor + build + phone ([docs/pro-native.md](docs/pro-native.md)) |
 
 "Compiles" means `Tools~/compile-check.sh` with the GameCI images for Unity 6000.3.30f1 and 2021.3.41f1, for the
 WebGL, Standalone, Android, iOS players and the editor. "Tested" means the EditMode tests ran outside the editor with
-that script: 68 passed on the 6000.3 image, 2026-12-06 (the 2021.3 image has no NUnit, so there it only compiles).
+that script: 148 passed on the 6000.3 image, 2026-12-06, against com.syncverse.unity 0.3.0 (voice grants) and 0.2.1 (ticket path) (the 2021.3 image has no NUnit, so there it only compiles).
 With the LiveKit Unity SDK source mounted at `/livekit`, the script also compiles the native Pro backend.
 
 ## Development

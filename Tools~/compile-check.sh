@@ -5,6 +5,7 @@
 #   docker run --rm -v "$PWD:/pkg" -v "/path/to/syncverse-unity:/sdk" -w /pkg \
 #       unityci/editor:ubuntu-6000.3.30f1-webgl-4 bash "Tools~/compile-check.sh"
 #
+# The SDK's package.json version decides SYNCVERSE_VOICE_GRANT like the asmdef's versionDefines (>= 0.3.0).
 # Works with the 2021.3 image too (unityci/editor:ubuntu-2021.3.41f1-webgl-3). It compiles the package for the WebGL,
 # Standalone, Android and iOS players (the platform #if branches differ) and for the editor, then runs Tests/Editor
 # with a tiny NUnit-attribute runner on the image's .NET runtime. Output: Tools~/out (ignored by Unity and git).
@@ -33,6 +34,14 @@ else
 fi
 COMMON="$VERSION_DEFINES;UNITY_2021_2_OR_NEWER;UNITY_2021_1_OR_NEWER;UNITY_2020_1_OR_NEWER;UNITY_2019_4_OR_NEWER;CSHARP_7_3_OR_NEWER;NET_STANDARD_2_0;NET_STANDARD;NET_STANDARD_2_1;ENABLE_LEGACY_INPUT_MANAGER"
 echo "image: ugui $UGUI_VERSION"
+# Runtime/SyncVerse.Voice.asmdef versionDefines: SYNCVERSE_VOICE_GRANT when com.syncverse.unity >= 0.3.0 (voice grants).
+SDK_VERSION=$(grep -o '"version": *"[^"]*"' "$SDK/package.json" | head -1 | grep -o '[0-9][0-9.]*')
+if [ "$(printf '%s\n' 0.3.0 "$SDK_VERSION" | sort -V | head -1)" = "0.3.0" ]; then
+  COMMON="$COMMON;SYNCVERSE_VOICE_GRANT"
+  echo "sdk: com.syncverse.unity $SDK_VERSION (SYNCVERSE_VOICE_GRANT)"
+else
+  echo "sdk: com.syncverse.unity $SDK_VERSION (no voice grants: ticket path)"
+fi
 
 cs () { find "$@" -name '*.cs' 2>/dev/null | sort; }
 
