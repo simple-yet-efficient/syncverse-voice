@@ -67,9 +67,26 @@ echo "== editor: SyncVerse.Voice.Tests.Editor"
   -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" -r:"$CONCENTUS" -r:"$NUNIT" $(cs Tests/Editor)
 echo "COMPILE OK"
 
+# Optional: the native Pro backend against the LiveKit Unity SDK source (-v /path/to/client-sdk-unity:/livekit).
+LIVEKIT=${LIVEKIT:-/livekit}
+if [ -d "$LIVEKIT/Runtime" ]; then
+  L="$OUT/livekit"; mkdir -p "$L"
+  LKREFS=(); for f in "$LIVEKIT"/Runtime/Plugins/*.dll; do LKREFS+=(-r:"$f"); done
+  echo "== livekit: LiveKit SDK (from $LIVEKIT)"
+  "${CSC[@]}" -t:library -unsafe -define:"$COMMON;UNITY_STANDALONE;UNITY_STANDALONE_LINUX;ENABLE_MONO" -out:"$L/LiveKit.dll" -nowarn:CS0067,CS0108,CS0219,CS0168,CS8632 \
+    "${BASE[@]}" "${ENGINE[@]}" "${LKREFS[@]}" -r:"$NEWTON" $(cs "$LIVEKIT/Runtime/Scripts")
+  echo "== livekit: SyncVerse.Voice with SYNCVERSE_VOICE_LIVEKIT"
+  "${CSC[@]}" -t:library -define:"$COMMON;UNITY_STANDALONE;ENABLE_MONO;SYNCVERSE_VOICE_LIVEKIT" -out:"$L/SyncVerse.Voice.dll" "${BASE[@]}" "${ENGINE[@]}" \
+    -r:"$OUT/player-standalone/SyncVerse.dll" -r:"$CONCENTUS" -r:"$L/LiveKit.dll" "${LKREFS[@]}" $(cs Runtime)
+  echo "LIVEKIT BACKEND COMPILE OK"
+fi
+
 if command -v node >/dev/null 2>&1; then
   echo "== jslib syntax"
-  node -e 'const fs=require("fs");new Function("autoAddDeps","mergeInto","LibraryManager",fs.readFileSync(process.argv[1],"utf8"))' Runtime/Plugins/WebGL/SyncVerseVoice.jslib
+  for f in Runtime/Plugins/WebGL/*.jslib; do
+    node -e 'const fs=require("fs");new Function("autoAddDeps","mergeInto","LibraryManager",fs.readFileSync(process.argv[1],"utf8"))' "$f"
+    echo "ok $f"
+  done
 fi
 
 echo "== EditMode tests (outside the editor)"

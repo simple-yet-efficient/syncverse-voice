@@ -2,7 +2,8 @@
     "name": "SyncVerse.Voice",
     "rootNamespace": "SyncVerse.Voice",
     "references": [
-        "SyncVerse"
+        "SyncVerse",
+        "LiveKit"
     ],
     "includePlatforms": [],
     "excludePlatforms": [],
@@ -11,6 +12,12 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "io.livekit.livekit-sdk",
+            "expression": "2.1.0",
+            "define": "SYNCVERSE_VOICE_LIVEKIT"
+        }
+    ],
     "noEngineReferences": false
 }

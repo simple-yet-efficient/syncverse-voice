@@ -1,0 +1,290 @@
+// SyncVerse Voice Pro: WebRTC voice for Unity WebGL through the browser's WebRTC and livekit-client.
+// C# side: Runtime/Pro/WebGLProVoiceBridge.cs. Used only when SyncVerseVoice.Tier = Pro.
+//
+// - livekit-client is loaded on first use (not bundled), from a pinned jsdelivr URL with a Subresource Integrity hash.
+//   A page that already defines window.LivekitClient (self-hosted copy) skips the download.
+// - Microphone: livekit publishes it with the browser's echo cancellation, noise suppression and AGC.
+// - Playback: each remote audio track -> MediaStreamAudioSourceNode -> gain -> dry / HRTF PannerNode by spatial blend,
+//   positions pushed from C#. Unity is left-handed (z forward), Web Audio right-handed: z is negated.
+//   Chrome only feeds remote WebRTC audio into Web Audio while the stream is also attached to a media element, so
+//   each track keeps a muted <audio> element.
+// - Players: a participant's SyncVerse player id is its attribute "sv.player" (set by the SyncVerse token endpoint).
+
+var SyncVerseVoiceProLib = {
+    $SVVP: {
+        libUrl: "https://cdn.jsdelivr.net/npm/livekit-client@2.24.1/dist/livekit-client.umd.js",
+        libIntegrity: "sha384-GpoGEkJlx2sLomFuCCD/fOOaQojhrcwfW03ncXAYsWGWrC3G72awbt2c21WDrOvH",
+        libPromise: null,
+        ctx: null,
+        room: null,
+        // 0 idle, 1 loading library, 2 connecting, 3 connected, 4 failed, 5 disconnected
+        state: 0,
+        error: "",
+        // 0 off, 1 requesting, 2 on, 3 failed
+        mic: 0,
+        micWanted: false,
+        deafen: false,
+        outs: {},          // track sid -> { playerId, identity, el, source, gain, dry, wet, panner }
+        params: {},        // playerId -> { volume, muted, blend, min, max }
+        positions: {},     // playerId -> [x, y, z]
+        speakingIds: {},   // identity -> true
+        identityToPlayer: {},
+
+        loadLibrary: function () {
+            if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
+            if (SVVP.libPromise) return SVVP.libPromise;
+            SVVP.libPromise = new Promise(function (resolve, reject) {
+                var s = document.createElement("script");
+                s.src = SVVP.libUrl;
+                if (SVVP.libIntegrity) s.integrity = SVVP.libIntegrity;
+                s.crossOrigin = "anonymous";
+                s.async = true;
+                s.onload = function () { window.LivekitClient ? resolve(window.LivekitClient) : reject(new Error("livekit-client did not load")); };
+                s.onerror = function () { SVVP.libPromise = null; reject(new Error("could not load " + SVVP.libUrl + " (network or integrity check)")); };
+                document.head.appendChild(s);
+            });
+            return SVVP.libPromise;
+        },
+
+        context: function () {
+            if (SVVP.ctx) return SVVP.ctx;
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return null;
+            SVVP.ctx = new AC({ latencyHint: "interactive" });
+            var resume = function () {
+                if (SVVP.ctx && SVVP.ctx.state !== "running") SVVP.ctx.resume();
+                if (SVVP.room && SVVP.room.startAudio) SVVP.room.startAudio().catch(function () {});
+            };
+            ["pointerdown", "keydown", "touchend", "mousedown"].forEach(function (ev) { document.addEventListener(ev, resume, true); });
+            return SVVP.ctx;
+        },
+
+        playerOf: function (participant) {
+            var a = participant && participant.attributes ? participant.attributes["sv.player"] : null;
+            var n = a ? parseInt(a, 10) : 0;
+            return n > 0 && n < 65536 ? n : 0;
+        },
+
+        param: function (playerId) {
+            return SVVP.params[playerId] || { volume: 1, muted: false, blend: 1, min: 1, max: 30 };
+        },
+
+        apply: function (o) {
+            var p = SVVP.param(o.playerId);
+            var b = Math.max(0, Math.min(1, p.blend));
+            o.gain.gain.value = SVVP.deafen || p.muted ? 0 : Math.max(0, p.volume);
+            o.dry.gain.value = 1 - b;
+            o.wet.gain.value = b;
+            o.panner.refDistance = Math.max(0.01, p.min);
+            o.panner.maxDistance = Math.max(o.panner.refDistance + 0.01, p.max);
+            var pos = SVVP.positions[o.playerId];
+            if (pos) {
+                var pn = o.panner;
+                if (pn.positionX) { pn.positionX.value = pos[0]; pn.positionY.value = pos[1]; pn.positionZ.value = -pos[2]; }
+                else pn.setPosition(pos[0], pos[1], -pos[2]);
+            }
+        },
+
+        addTrack: function (track, participant) {
+            var ctx = SVVP.context();
+            if (!ctx || !track || track.kind !== "audio" || !track.mediaStreamTrack) return;
+            var sid = track.sid || participant.identity;
+            SVVP.removeTrack(sid);
+            var stream = new MediaStream([track.mediaStreamTrack]);
+            var el = new Audio();
+            el.muted = true;
+            el.srcObject = stream;
+            el.play().catch(function () {});
+            var o = {
+                playerId: SVVP.playerOf(participant),
+                identity: participant.identity,
+                el: el,
+                source: ctx.createMediaStreamSource(stream),
+                gain: ctx.createGain(),
+                dry: ctx.createGain(),
+                wet: ctx.createGain(),
+                panner: ctx.createPanner(),
+            };
+            o.panner.panningModel = "HRTF";
+            o.panner.distanceModel = "inverse";
+            o.panner.rolloffFactor = 1;
+            o.source.connect(o.gain);
+            o.gain.connect(o.dry); o.dry.connect(ctx.destination);
+            o.gain.connect(o.wet); o.wet.connect(o.panner); o.panner.connect(ctx.destination);
+            SVVP.identityToPlayer[participant.identity] = o.playerId;
+            SVVP.outs[sid] = o;
+            SVVP.apply(o);
+        },
+
+        removeTrack: function (sid) {
+            var o = SVVP.outs[sid];
+            if (!o) return;
+            delete SVVP.outs[sid];
+            [o.source, o.gain, o.dry, o.wet, o.panner].forEach(function (n) { try { n.disconnect(); } catch (e) {} });
+            try { o.el.srcObject = null; } catch (e) {}
+        },
+
+        clear: function () {
+            Object.keys(SVVP.outs).forEach(SVVP.removeTrack);
+            SVVP.speakingIds = {};
+            SVVP.identityToPlayer = {};
+            SVVP.mic = 0;
+        },
+
+        applyMic: function () {
+            var room = SVVP.room;
+            if (!room || SVVP.state !== 3) return;
+            var want = SVVP.micWanted;
+            SVVP.mic = want ? 1 : 0;
+            room.localParticipant
+                .setMicrophoneEnabled(want, { echoCancellation: true, noiseSuppression: true, autoGainControl: true })
+                .then(function () { if (SVVP.micWanted === want) SVVP.mic = want ? 2 : 0; })
+                .catch(function (e) { SVVP.mic = 3; SVVP.error = "microphone: " + (e && e.message ? e.message : e); });
+        },
+
+        str: function (s) {
+            var len = lengthBytesUTF8(s) + 1;
+            var ptr = _malloc(len);
+            stringToUTF8(s, ptr, len);
+            return ptr;
+        },
+    },
+
+    SyncVerseVoicePro_SetLibrary: function (urlPtr, integrityPtr) {
+        SVVP.libUrl = UTF8ToString(urlPtr);
+        SVVP.libIntegrity = UTF8ToString(integrityPtr);
+        SVVP.libPromise = null;
+    },
+
+    SyncVerseVoicePro_Connect: function (urlPtr, tokenPtr, relayOnly) {
+        var url = UTF8ToString(urlPtr), token = UTF8ToString(tokenPtr);
+        if (SVVP.room) { try { SVVP.room.disconnect(); } catch (e) {} SVVP.room = null; }
+        SVVP.clear();
+        SVVP.state = 1;
+        SVVP.error = "";
+        SVVP.context();
+        SVVP.loadLibrary().then(function (LK) {
+            if (SVVP.state !== 1) return; // disconnected meanwhile
+            SVVP.state = 2;
+            var room = new LK.Room({
+                adaptiveStream: false,
+                dynacast: false,
+                audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+            });
+            SVVP.room = room;
+            var E = LK.RoomEvent;
+            room.on(E.TrackSubscribed, function (track, pub, participant) { if (SVVP.room === room) SVVP.addTrack(track, participant); });
+            room.on(E.TrackUnsubscribed, function (track, pub, participant) { SVVP.removeTrack(track.sid || participant.identity); });
+            room.on(E.ParticipantDisconnected, function (participant) {
+                Object.keys(SVVP.outs).forEach(function (sid) { if (SVVP.outs[sid].identity === participant.identity) SVVP.removeTrack(sid); });
+                delete SVVP.speakingIds[participant.identity];
+            });
+            if (E.ParticipantAttributesChanged) {
+                room.on(E.ParticipantAttributesChanged, function (changed, participant) {
+                    var id = SVVP.playerOf(participant);
+                    SVVP.identityToPlayer[participant.identity] = id;
+                    Object.keys(SVVP.outs).forEach(function (sid) {
+                        var o = SVVP.outs[sid];
+                        if (o.identity === participant.identity) { o.playerId = id; SVVP.apply(o); }
+                    });
+                });
+            }
+            room.on(E.ActiveSpeakersChanged, function (speakers) {
+                var next = {};
+                (speakers || []).forEach(function (p) { if (p && p.identity && p !== room.localParticipant) next[p.identity] = true; });
+                SVVP.speakingIds = next;
+            });
+            room.on(E.Disconnected, function () {
+                if (SVVP.room !== room) return;
+                SVVP.state = 5;
+                SVVP.clear();
+            });
+            var opts = { autoSubscribe: true };
+            if (relayOnly) opts.rtcConfig = { iceTransportPolicy: "relay" };
+            return room.connect(url, token, opts).then(function () {
+                if (SVVP.room !== room) return;
+                SVVP.state = 3;
+                room.remoteParticipants.forEach(function (p) {
+                    SVVP.identityToPlayer[p.identity] = SVVP.playerOf(p);
+                    p.audioTrackPublications.forEach(function (pub) { if (pub.track) SVVP.addTrack(pub.track, p); });
+                });
+                SVVP.applyMic();
+            });
+        }).catch(function (e) {
+            SVVP.state = 4;
+            SVVP.error = e && e.message ? e.message : String(e);
+        });
+        return 1;
+    },
+
+    SyncVerseVoicePro_Disconnect: function () {
+        var room = SVVP.room;
+        SVVP.room = null;
+        SVVP.state = 0;
+        SVVP.micWanted = false;
+        SVVP.clear();
+        if (room) { try { room.disconnect(); } catch (e) {} }
+    },
+
+    SyncVerseVoicePro_State: function () { return SVVP.state; },
+
+    SyncVerseVoicePro_Error: function () { return SVVP.str(SVVP.error || ""); },
+
+    SyncVerseVoicePro_SetMicEnabled: function (on) {
+        SVVP.micWanted = !!on;
+        SVVP.applyMic();
+    },
+
+    SyncVerseVoicePro_MicState: function () { return SVVP.mic; },
+
+    SyncVerseVoicePro_SetDeafen: function (on) {
+        SVVP.deafen = !!on;
+        Object.keys(SVVP.outs).forEach(function (sid) { SVVP.apply(SVVP.outs[sid]); });
+    },
+
+    SyncVerseVoicePro_SetPlayerParams: function (playerId, volume, muted, spatialBlend, minDistance, maxDistance) {
+        SVVP.params[playerId] = { volume: volume, muted: !!muted, blend: spatialBlend, min: minDistance, max: maxDistance };
+        Object.keys(SVVP.outs).forEach(function (sid) { if (SVVP.outs[sid].playerId === playerId) SVVP.apply(SVVP.outs[sid]); });
+    },
+
+    SyncVerseVoicePro_SetPlayerPosition: function (playerId, x, y, z) {
+        SVVP.positions[playerId] = [x, y, z];
+        Object.keys(SVVP.outs).forEach(function (sid) {
+            var o = SVVP.outs[sid];
+            if (o.playerId !== playerId) return;
+            var pn = o.panner;
+            if (pn.positionX) { pn.positionX.value = x; pn.positionY.value = y; pn.positionZ.value = -z; }
+            else pn.setPosition(x, y, -z);
+        });
+    },
+
+    SyncVerseVoicePro_SetListener: function (px, py, pz, fx, fy, fz, ux, uy, uz) {
+        if (!SVVP.ctx) return;
+        var l = SVVP.ctx.listener;
+        if (l.positionX) {
+            l.positionX.value = px; l.positionY.value = py; l.positionZ.value = -pz;
+            l.forwardX.value = fx; l.forwardY.value = fy; l.forwardZ.value = -fz;
+            l.upX.value = ux; l.upY.value = uy; l.upZ.value = -uz;
+        } else {
+            l.setPosition(px, py, -pz);
+            l.setOrientation(fx, fy, -fz, ux, uy, -uz);
+        }
+    },
+
+    // Writes the SyncVerse player ids of remote participants speaking now (LiveKit active speakers) into an int[]
+    // buffer. Returns how many it wrote. Players without an "sv.player" attribute are skipped.
+    SyncVerseVoicePro_Speaking: function (ptr, max) {
+        var n = 0, base = ptr >> 2;
+        Object.keys(SVVP.speakingIds).forEach(function (identity) {
+            var id = SVVP.identityToPlayer[identity];
+            if (id && n < max) HEAP32[base + n++] = id;
+        });
+        return n;
+    },
+
+    // Remote participants with an audio track (for stats overlays).
+    SyncVerseVoicePro_RemoteCount: function () { return Object.keys(SVVP.outs).length; },
+};
+
+autoAddDeps(SyncVerseVoiceProLib, "$SVVP");
+mergeInto(LibraryManager.library, SyncVerseVoiceProLib);
