@@ -17,6 +17,11 @@
             "name": "io.livekit.livekit-sdk",
             "expression": "2.1.0",
             "define": "SYNCVERSE_VOICE_LIVEKIT"
+        },
+        {
+            "name": "com.syncverse.unity",
+            "expression": "0.3.0",
+            "define": "SYNCVERSE_VOICE_GRANT"
         }
     ],
     "noEngineReferences": false

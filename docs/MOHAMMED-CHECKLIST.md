@@ -108,11 +108,15 @@ Asset Store key images (Publisher Portal): icon 160×160, card 420×280, cover 1
 
 | # | Do | Expect |
 |---|---|---|
-| 1 | WebGL build, `SyncVerseVoice.Tier = Pro` before joining, App ID of a Voice Pro project; open two tabs | `ProPhase` Connected, both tabs hear each other, F12 shows livekit-client loaded from jsdelivr with no SRI error |
+| 1 | WebGL build, `SyncVerseVoice.Tier = Pro`, App ID of a Voice Pro project; open two tabs, join the same room | the first tab (master) sets room property `sv.voice = pro`; `ProPhase` Connected in both, both hear each other, F12 shows livekit-client loaded from jsdelivr with no SRI error and a `POST /voice/token` body with `grant` (SDK 0.3.0) and no `playerId` |
 | 2 | Walk one avatar away | volume drops and pans |
-| 3 | Disable Voice Pro for the project in the dashboard, rejoin | `OnProVoiceError` voice_disabled, `OnTierChanged` Simple, Simple voice works |
-| 4 | Set Tier = Pro after joining and waiting 60 s | invalid_ticket, falls back to Simple (documented limit) |
-| 5 | Native: follow [pro-native.md](pro-native.md) | editor + build talk over Pro |
+| 3 | Disable Voice Pro for the project in the dashboard, rejoin | `OnProVoiceError` voice_disabled, `OnTierChanged` Simple, Simple voice works, `voice.Tier` still Pro, `ActiveTier` Simple |
+| 4 | Third tab with `Tier = Simple` joins the Pro room | it follows the room: `ActiveTier` Pro |
+| 5 | Block `syncverse.aqaddoura.com/api/voice` in one tab's DevTools (request blocking), join | console shows retries with growing, jittered delays; after about a minute that tab falls back to Simple and the Pro tabs still hear it |
+| 6 | Deny the microphone in one tab | `IsTransmitting` stays false, `OnMicrophoneError` fires |
+| 7 | Same logged-in user in two tabs of the same room (same player) | no endless kick loop: the replaced tab stops Pro (`ProPhase` Stopped, `disconnected: DUPLICATE_IDENTITY`) |
+| 8 | Mute push-to-talk | the browser's microphone indicator goes off while not talking |
+| 9 | Native: [pro-native.md](pro-native.md) (unsupported draft) | editor + build talk over Pro, or a list of what fails |
 
 ## 8. Send back to Ahmed
 

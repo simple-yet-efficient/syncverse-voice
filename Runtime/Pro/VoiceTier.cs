@@ -19,8 +19,10 @@ namespace SyncVerse.Voice {
         /// <summary>LiveKit access token for one room, microphone only.</summary>
         public string Token;
         public string Room;
-        /// <summary>Media identity: <c>u:&lt;token sub&gt;</c> or <c>g:&lt;random&gt;</c>.</summary>
+        /// <summary>Media identity: <c>p:&lt;playerId&gt;</c> (one per player per room).</summary>
         public string Identity;
+        /// <summary>The SyncVerse player id the API read from signed data (0 if absent).</summary>
+        public int PlayerId;
         /// <summary>Token expiry, unix ms (bounds only the first connect).</summary>
         public long ExpiresAt;
         /// <summary>Gets new tokens for the same room without a ticket.</summary>
@@ -38,6 +40,7 @@ namespace SyncVerse.Voice {
                 Token = VoiceJson.Str (o, "token"),
                 Room = VoiceJson.Str (o, "room"),
                 Identity = VoiceJson.Str (o, "identity"),
+                PlayerId = (int) VoiceJson.Num (o, "playerId"),
                 ExpiresAt = (long) VoiceJson.Num (o, "expiresAt"),
                 Session = VoiceJson.Str (o, "session"),
                 SessionExpiresAt = (long) VoiceJson.Num (o, "sessionExpiresAt"),
@@ -52,9 +55,11 @@ namespace SyncVerse.Voice {
     public sealed class ProVoiceError {
         /// <summary>HTTP status; 0 for a network error.</summary>
         public long Status;
-        /// <summary>syncverse-cloud <c>VoiceTokenErrorCode</c> (voice_disabled, invalid_ticket, voice_ccu_full ...), or "network", "bad_response", "pro_unsupported", "no_ticket", "connect_failed", "connect_timeout".</summary>
+        /// <summary>syncverse-cloud <c>VoiceTokenErrorCode</c> (voice_disabled, invalid_grant, invalid_ticket, voice_ccu_full ...), or "network", "bad_response", "pro_unsupported", "no_ticket", "connect_failed", "connect_timeout", "disconnected" (the voice server ended the session; <see cref="Message"/> holds the LiveKit reason).</summary>
         public string Code;
         public string Message;
+        /// <summary>Seconds from the <c>Retry-After</c> header (0 if none). A retry never comes sooner.</summary>
+        public float RetryAfter;
 
         public override string ToString () { return Code + (string.IsNullOrEmpty (Message) ? "" : ": " + Message); }
 
@@ -71,14 +76,37 @@ namespace SyncVerse.Voice {
                     case "connect_timeout":
                         return true;
                     default:
+                        // A proxy or gateway error without the API's JSON body (502 during a deploy, 504 ...).
+                        return Code != null && Code.StartsWith ("http_5", StringComparison.Ordinal);
+                }
+            }
+        }
+
+        /// <summary>
+        /// The voice server removed this client for good, or the request can never succeed for this player in this
+        /// room: no retry and no fallback to Simple (falling back would undo a moderation decision).
+        /// </summary>
+        public bool IsFinal {
+            get {
+                switch (Code) {
+                    case "voice_kicked":
+                    case "disconnected":
+                        return true;
+                    default:
                         return false;
                 }
             }
         }
 
+        /// <summary>Parses a <c>Retry-After</c> header in seconds (HTTP dates are not used by the API); 0 if absent or bad.</summary>
+        public static float ParseRetryAfter (string header) {
+            if (string.IsNullOrEmpty (header)) return 0f;
+            return float.TryParse (header.Trim (), NumberStyles.Float, CultureInfo.InvariantCulture, out var s) && s > 0f && s < 3600f ? s : 0f;
+        }
+
         /// <summary>Reads <c>{"error":{"code","message"}}</c>; falls back to the HTTP status.</summary>
-        public static ProVoiceError FromResponse (long status, string body) {
-            var e = new ProVoiceError { Status = status, Code = "http_" + status, Message = "" };
+        public static ProVoiceError FromResponse (long status, string body, string retryAfter = null) {
+            var e = new ProVoiceError { Status = status, Code = "http_" + status, Message = "", RetryAfter = ParseRetryAfter (retryAfter) };
             var o = VoiceJson.ParseObject (body);
             if (o != null && o.TryGetValue ("error", out var inner) && inner is Dictionary<string, object> err) {
                 var code = VoiceJson.Str (err, "code");

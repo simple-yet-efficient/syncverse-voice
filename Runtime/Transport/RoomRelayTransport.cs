@@ -18,6 +18,8 @@ namespace SyncVerse.Voice {
         public const string FallbackPrefabPath = "SyncVerseVoicePeer";
         /// <summary>Packets older than this on the shared server clock are dropped (late-join replay of the last frame, stalls).</summary>
         public int StalePacketMs = 1000;
+        /// <summary>Spawn the local voice peer (needed to send). False while the client runs Pro: it only receives.</summary>
+        public bool SpawnLocalPeer = true;
 
         static readonly List<RoomRelayTransport> active = new List<RoomRelayTransport> ();
 
@@ -50,7 +52,7 @@ namespace SyncVerse.Voice {
                 spawnFailed = false;
             }
             if (room == null || !room.IsJoined || spawnFailed) return;
-            if (localPeer == null && !spawnRequested) {
+            if (localPeer == null && !spawnRequested && SpawnLocalPeer) {
                 spawnRequested = true;
                 string path = PrefabPath;
                 if (Resources.Load<GameObject> (path) == null && Resources.Load<GameObject> (FallbackPrefabPath) != null) path = FallbackPrefabPath;

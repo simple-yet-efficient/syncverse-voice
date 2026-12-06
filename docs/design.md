@@ -181,6 +181,35 @@ excluded (plugin define constraint). `IVoiceCodecFactory` allows a native libopu
 - `OnAudioFilterRead` ordering with spatialisation is assumed to work with the "clip of ones" trick; this needs a
   listen test in the editor.
 
+## Voice Pro (WebRTC through LiveKit)
+
+Pro replaces the relay path with WebRTC through the SyncVerse voice server (a LiveKit SFU). It is a draft and runs on
+WebGL only; the native backend (`LiveKitNativeBackend`, LiveKit Unity SDK) is an **unsupported draft that has never
+run on a device**.
+
+- **Credentials.** A new token without a session takes a node-signed voice grant: the client sends
+  `VoiceGrantRequest` (0x0A) on the room socket after joining, the node answers `VoiceGrantResponse` (0x13) with
+  `vg1.<claims>.<signature>` (30 s, single use, binds project, room, node and the player id the node assigned), and the
+  client posts `{appId, grant}` to `POST {api}/voice/token`. SDK 0.2.x clients and servers without grants use
+  `{appId, ticket}`, which the API accepts only while the player who joined with that ticket is still in the room.
+  Renewals post `{appId, session}`. Clients never send a player id: the API sets the media identity `p:<playerId>`
+  and the attribute `sv.player` from signed data.
+- **Microphone only.** Clients connect with auto-subscribe off and subscribe only to remote publications whose kind is
+  audio and source is the microphone. The server removes any participant that publishes another kind of track within
+  about a second. Muting releases the device where the platform allows it (WebGL: `stopMicTrackOnMute`).
+- **Who is heard.** Only participants whose identity is `p:<n>` with a matching `sv.player`, and only while player
+  `n` is in the game room. Everyone else is muted on every backend, and per-player mutes follow that identity.
+- **Tier.** The room decides (property `sv.voice`, written by the master client from its `Tier` when missing). Pro
+  clients also play Simple packets, so a client that fell back is still heard. A fallback lasts for one room. `Tier`
+  is never overwritten; `ActiveTier` is what runs.
+- **Retries.** Exponential backoff with full jitter (base 1 s, cap 30 s, 6 attempts, at least `Retry-After`) for
+  retryable errors before any fallback. Dropped connections re-mint with the session after a random 0 to 3 s, so a
+  voice server restart does not cause a stampede on the token endpoint. `DUPLICATE_IDENTITY`, `PARTICIPANT_REMOVED`,
+  `ROOM_DELETED` and `voice_kicked` end Pro for that room with no reconnect and no fallback.
+
+The decisions live in pure classes so they run in the EditMode tests without the engine: `ProVoiceController` (token,
+connect, retry, stop, fallback), `ProVoiceRetryPolicy`, `VoiceTierSelector` and `ProVoiceRules`.
+
 ## Proposal: server and cloud (not implemented)
 
 ### A `VoiceFrame` room message

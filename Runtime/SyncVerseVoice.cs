@@ -16,8 +16,9 @@ namespace SyncVerse.Voice {
     /// Drop-in voice chat for a SyncVerse room. Put one on a GameObject in your scene; it follows
     /// <see cref="SyncVerseRoom.Current"/>, captures the microphone, encodes Opus, sends through
     /// <see cref="Transport"/> and plays every other player through a spatial <see cref="VoiceSpeaker"/> that
-    /// follows their avatar. With <see cref="Tier"/> = Pro it uses WebRTC through the SyncVerse voice server instead
-    /// (Runtime/Pro/SyncVerseVoice.Pro.cs).
+    /// follows their avatar. When the room's tier is Pro (<see cref="ActiveTier"/>) it captures and sends through
+    /// WebRTC and the SyncVerse voice server instead, and still plays Simple packets from anyone in the room who runs
+    /// Simple (Runtime/Pro/SyncVerseVoice.Pro.cs).
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu ("SyncVerse/Voice/SyncVerse Voice")]
@@ -142,6 +143,7 @@ namespace SyncVerse.Voice {
         public void StartMicrophone () {
             micStartRequested = true;
             micErrorReported = false;
+            if (UsingPro) return; // Pro captures through its backend (see SyncProFrame)
             Microphone?.Start (MicrophoneDevice);
         }
 
@@ -179,7 +181,7 @@ namespace SyncVerse.Voice {
         }
 
         public bool IsPlayerSpeaking (ushort playerId) {
-            if (UsingPro) return proSpeakingSet.Contains (playerId);
+            if (UsingPro && proSpeakingSet.Contains (playerId)) return true;
             return speakers.TryGetValue (playerId, out var s) && s != null && s.IsSpeaking;
         }
 
@@ -193,14 +195,18 @@ namespace SyncVerse.Voice {
 
         void Update () {
             var current = SyncVerseRoom.Current;
-            if (UpdatePro (current)) return;
+            UpdateTier (current);
+            bool pro = UpdatePro (current);
             if (current != room) {
                 room = current;
                 ClearSpeakers ();
                 EndTransmission ();
             }
+            // Receiving Simple runs in both tiers, so a player who had to fall back to Simple is still heard. Only a
+            // Simple client captures, sends, and spawns its voice peer.
+            if (Transport is RoomRelayTransport relay) relay.SpawnLocalPeer = !pro;
             Transport.Update (room);
-            Capture ();
+            if (!pro) Capture ();
             MaintainSpeakers ();
             UpdateListener ();
         }

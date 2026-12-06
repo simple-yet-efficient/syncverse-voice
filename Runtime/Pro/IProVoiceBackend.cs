@@ -20,19 +20,29 @@ namespace SyncVerse.Voice {
     /// path: capture (with the platform's echo cancellation), sending, receiving and playback. SyncVerseVoice only feeds it
     /// a token, the transmit decision, per-player volume and positions, and reads who is speaking.
     /// Built in: <see cref="WebGLProVoiceBackend"/> (browser WebRTC) and, with the LiveKit Unity SDK installed and the
-    /// SYNCVERSE_VOICE_LIVEKIT define, LiveKitNativeBackend.
+    /// SYNCVERSE_VOICE_LIVEKIT define, LiveKitNativeBackend (an unsupported draft that has never run on a device).
+    /// Rules every backend follows: connect with auto-subscribe off and subscribe only to remote microphone audio
+    /// (never video, screen share or data); keep a participant muted unless it is a known player
+    /// (<see cref="ProVoiceRules.TryParsePlayer"/>) that <see cref="SetPlayerParams"/> unmuted; release the
+    /// microphone device while the mic is off where the platform allows it.
     /// </summary>
     public interface IProVoiceBackend : IDisposable {
         ProVoiceState State { get; }
         /// <summary>Last error text (empty if none).</summary>
         string Error { get; }
+        /// <summary>
+        /// LiveKit's reason for the last final disconnect (<c>DUPLICATE_IDENTITY</c>, <c>PARTICIPANT_REMOVED</c>,
+        /// <c>ROOM_DELETED</c>, <c>SIGNAL_CLOSE</c> ...), empty if none. See <see cref="ProVoiceRules.IsFinalDisconnect"/>.
+        /// </summary>
+        string DisconnectReason { get; }
         /// <summary>Starts connecting with a token from the SyncVerse API. Replaces any previous connection.</summary>
         void Connect (ProVoiceToken token);
         void Disconnect ();
-        /// <summary>Publishes (true) or mutes (false) the microphone.</summary>
+        /// <summary>Publishes (true) or mutes (false) the microphone. Muting releases the capture device where the platform allows it.</summary>
         void SetMicEnabled (bool on);
         MicrophoneState MicState { get; }
         void SetDeafen (bool on);
+        /// <summary>Per-player playback. Players never configured here (and unknown participants) stay muted.</summary>
         void SetPlayerParams (ushort playerId, float volume, bool muted, float spatialBlend, float minDistance, float maxDistance);
         /// <summary>Where a player's voice plays from (Unity world space).</summary>
         void SetPlayerPosition (ushort playerId, Vector3 position);

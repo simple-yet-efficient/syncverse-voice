@@ -1,6 +1,44 @@
 # Changelog
 
-## Unreleased: Voice Pro (draft)
+## 0.2.0: Voice Pro hardening
+
+Fixes from the Voice Pro security review (2026-12-06). Pro is still a draft and WebGL-only.
+
+- Audio only (H1): the WebGL backend and the native draft connect with auto-subscribe off and subscribe only to remote
+  microphone audio publications; video, screen share and data are never subscribed, and a non-audio track that gets
+  subscribed anyway is dropped.
+- Who is heard (M1): a participant is a player only when its media identity is `p:<n>` and its `sv.player` attribute
+  says the same `n`; unknown participants are muted and never reported as speaking on every backend (WebGL used to
+  play them, native silenced them). Players not in the game room stay muted, and are muted again when they leave.
+  `ProVoiceRules.TryParsePlayer`.
+- Credentials (M1/H3): token requests no longer send `playerId`. With com.syncverse.unity 0.3.0 or newer (asmdef
+  version define `SYNCVERSE_VOICE_GRANT`) the component asks the room server for a voice grant
+  (`SyncVerseRoom.RequestVoiceGrant`) and posts `{appId, grant}`; otherwise, or when no grant arrives within
+  `GrantTimeoutSeconds` (3 s), `{appId, ticket}`. Renewals still post `{appId, session}`. The package still builds
+  against SDK 0.2.x. `VoiceTokenClient.BuildBody (appId, ticket, session, grant)`; the old overload with a player id is
+  obsolete and ignores it. `ProVoiceToken.PlayerId`.
+- Room-level tier (H6): new room property `sv.voice` ("pro" / "simple"), written by the master client from its `Tier`
+  when missing (`PublishRoomTier`); every client follows it. `Tier` is a preference and is never overwritten; the tier
+  in use is the read-only `ActiveTier` (`ProFellBack` after a fallback). Pro clients also play Simple packets. A
+  fallback lasts for the current room only. `VoiceTierSelector`.
+- Retries (H6/M7): retryable errors use exponential backoff with full jitter (1 s base, 30 s cap, 6 attempts, at least
+  `Retry-After`, `ProVoiceRetryPolicy`) before any fallback; connect failures and timeouts are retried too, and proxy
+  5xx errors count as retryable. `invalid_grant` / `invalid_ticket` get one fresh grant, `invalid_session` drops the
+  session for one fresh grant. A dropped connection re-mints after a random 0 to 3 s (`ReconnectSpread`). The
+  `RetryDelay` field is gone.
+- Disconnect reasons (M7): the WebGL backend passes LiveKit's disconnect reason to C#
+  (`IProVoiceBackend.DisconnectReason`, new member). `DUPLICATE_IDENTITY`, `PARTICIPANT_REMOVED`, `ROOM_DELETED` and the
+  API's `voice_kicked` stop Pro for good (`ProPhase` `Stopped`): no reconnect and no fallback.
+- Microphone: `IsTransmitting` is true in Pro only when the mic was granted and is live (it was true after a denied
+  permission); a Pro mic failure raises `OnMicrophoneError`. The WebGL backend publishes with `stopMicTrackOnMute`, so
+  muting releases the device; the native draft unpublishes and stops capture while muted. `StartMicrophone` no longer
+  opens Unity's microphone while Pro runs.
+- WebGL: two quick `Connect` calls (or a `Disconnect` during a connect) no longer leave a second room connected.
+- Native backend: documented as an unsupported draft that has never run on a device.
+- Tests: 148 EditMode tests outside the editor (68 before); `Tools~/webgl-pro-test.cjs` covers the new jslib behaviour.
+  `compile-check.sh` sets `SYNCVERSE_VOICE_GRANT` from the mounted SDK's version.
+
+## Voice Pro (draft)
 
 - `SyncVerseVoice.Tier` (`VoiceTier.Simple` default, `VoiceTier.Pro`), `FallbackToSimple` (default true), `ApiUrl`,
   `AppId`, `OnTierChanged`, `OnProVoiceError`, `ProPhase`, `ProError`, `ProIdentity`. In Pro the component bypasses

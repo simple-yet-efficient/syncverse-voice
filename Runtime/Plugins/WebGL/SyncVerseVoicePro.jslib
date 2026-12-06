@@ -3,12 +3,22 @@
 //
 // - livekit-client is loaded on first use (not bundled), from a pinned jsdelivr URL with a Subresource Integrity hash.
 //   A page that already defines window.LivekitClient (self-hosted copy) skips the download.
-// - Microphone: livekit publishes it with the browser's echo cancellation, noise suppression and AGC.
+// - Audio only: connects with autoSubscribe off and subscribes only to remote microphone audio publications; video,
+//   screen share and data are never subscribed (a client that publishes them is removed by the server anyway).
+// - Microphone: livekit publishes it with the browser's echo cancellation, noise suppression and AGC. Muting stops the
+//   capture track (stopMicTrackOnMute), so the browser releases the device and its recording indicator.
 // - Playback: each remote audio track -> MediaStreamAudioSourceNode -> gain -> dry / HRTF PannerNode by spatial blend,
 //   positions pushed from C#. Unity is left-handed (z forward), Web Audio right-handed: z is negated.
 //   Chrome only feeds remote WebRTC audio into Web Audio while the stream is also attached to a media element, so
 //   each track keeps a muted <audio> element.
-// - Players: a participant's SyncVerse player id is its attribute "sv.player" (set by the SyncVerse token endpoint).
+// - Players: a participant is the SyncVerse player <n> only when its identity is "p:<n>" and its "sv.player" attribute
+//   (set by the SyncVerse API from signed data) says the same <n>. Anyone else is unknown and stays muted, as does a
+//   known player until C# configures it with SetPlayerParams (players who are not in the game room stay silent).
+// - Disconnects: the LiveKit DisconnectReason name of a final disconnect is kept for C#
+//   (SyncVerseVoicePro_DisconnectReason), which does not reconnect after DUPLICATE_IDENTITY, PARTICIPANT_REMOVED or
+//   ROOM_DELETED.
+// - Connect replaces any previous connection; an attempt that a newer Connect or a Disconnect superseded disconnects
+//   itself as soon as it finishes, so two quick Connect calls never leave a second room connected.
 
 var SyncVerseVoiceProLib = {
     $SVVP: {
@@ -17,6 +27,8 @@ var SyncVerseVoiceProLib = {
         libPromise: null,
         ctx: null,
         room: null,
+        gen: 0,            // bumped by every Connect / Disconnect; a stale connect attempt sees a different value
+        disconnectReason: "",
         // 0 idle, 1 loading library, 2 connecting, 3 connected, 4 failed, 5 disconnected
         state: 0,
         error: "",
@@ -59,20 +71,52 @@ var SyncVerseVoiceProLib = {
             return SVVP.ctx;
         },
 
+        // SyncVerse player id of a participant, or 0 for an unknown one (see the header). Mirrors
+        // ProVoiceRules.TryParsePlayer in C#.
         playerOf: function (participant) {
-            var a = participant && participant.attributes ? participant.attributes["sv.player"] : null;
-            var n = a ? parseInt(a, 10) : 0;
-            return n > 0 && n < 65536 ? n : 0;
+            if (!participant) return 0;
+            var m = /^p:([1-9][0-9]{0,4})$/.exec(participant.identity || "");
+            if (!m) return 0;
+            var n = parseInt(m[1], 10);
+            var a = participant.attributes ? participant.attributes["sv.player"] : null;
+            if (n < 1 || n > 65535 || typeof a !== "string" || a !== m[1]) return 0;
+            return n;
         },
 
+        // Not configured by C# (or unknown, id 0): muted.
         param: function (playerId) {
-            return SVVP.params[playerId] || { volume: 1, muted: false, blend: 1, min: 1, max: 30 };
+            return (playerId && SVVP.params[playerId]) || { volume: 0, muted: true, blend: 1, min: 1, max: 30 };
+        },
+
+        reasonName: function (LK, reason) {
+            if (reason === undefined || reason === null) return "";
+            if (typeof reason === "string") return reason;
+            var e = LK && LK.DisconnectReason;
+            if (e && typeof e[reason] === "string") return e[reason];
+            var names = ["UNKNOWN_REASON", "CLIENT_INITIATED", "DUPLICATE_IDENTITY", "SERVER_SHUTDOWN", "PARTICIPANT_REMOVED",
+                "ROOM_DELETED", "STATE_MISMATCH", "JOIN_FAILURE", "MIGRATION", "SIGNAL_CLOSE", "ROOM_CLOSED", "USER_UNAVAILABLE"];
+            return names[reason] || ("REASON_" + reason);
+        },
+
+        isMicAudio: function (LK, pub) {
+            if (!pub) return false;
+            var T = LK && LK.Track;
+            var audio = (T && T.Kind && T.Kind.Audio) || "audio";
+            var mic = (T && T.Source && T.Source.Microphone) || "microphone";
+            return pub.kind === audio && pub.source === mic;
+        },
+
+        // autoSubscribe is off: subscribe to remote microphone audio, never to anything else.
+        subscribe: function (LK, pub) {
+            if (!pub || typeof pub.setSubscribed !== "function") return;
+            if (SVVP.isMicAudio(LK, pub)) { if (!pub.isSubscribed) pub.setSubscribed(true); }
+            else if (pub.isSubscribed) pub.setSubscribed(false);
         },
 
         apply: function (o) {
             var p = SVVP.param(o.playerId);
             var b = Math.max(0, Math.min(1, p.blend));
-            o.gain.gain.value = SVVP.deafen || p.muted ? 0 : Math.max(0, p.volume);
+            o.gain.gain.value = SVVP.deafen || p.muted || !o.playerId ? 0 : Math.max(0, p.volume);
             o.dry.gain.value = 1 - b;
             o.wet.gain.value = b;
             o.panner.refDistance = Math.max(0.01, p.min);
@@ -158,22 +202,30 @@ var SyncVerseVoiceProLib = {
 
     SyncVerseVoicePro_Connect: function (urlPtr, tokenPtr, relayOnly) {
         var url = UTF8ToString(urlPtr), token = UTF8ToString(tokenPtr);
+        var gen = ++SVVP.gen;
         if (SVVP.room) { try { SVVP.room.disconnect(); } catch (e) {} SVVP.room = null; }
         SVVP.clear();
         SVVP.state = 1;
         SVVP.error = "";
+        SVVP.disconnectReason = "";
         SVVP.context();
         SVVP.loadLibrary().then(function (LK) {
-            if (SVVP.state !== 1) return; // disconnected meanwhile
+            if (gen !== SVVP.gen) return; // a newer Connect or a Disconnect came first
             SVVP.state = 2;
             var room = new LK.Room({
                 adaptiveStream: false,
                 dynacast: false,
                 audioCaptureDefaults: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+                publishDefaults: { stopMicTrackOnMute: true },
             });
             SVVP.room = room;
             var E = LK.RoomEvent;
-            room.on(E.TrackSubscribed, function (track, pub, participant) { if (SVVP.room === room) SVVP.addTrack(track, participant); });
+            if (E.TrackPublished) room.on(E.TrackPublished, function (pub, participant) { if (SVVP.room === room) SVVP.subscribe(LK, pub); });
+            room.on(E.TrackSubscribed, function (track, pub, participant) {
+                if (SVVP.room !== room) return;
+                if (pub && !SVVP.isMicAudio(LK, pub)) { if (typeof pub.setSubscribed === "function") pub.setSubscribed(false); return; }
+                SVVP.addTrack(track, participant);
+            });
             room.on(E.TrackUnsubscribed, function (track, pub, participant) { SVVP.removeTrack(track.sid || participant.identity); });
             room.on(E.ParticipantDisconnected, function (participant) {
                 Object.keys(SVVP.outs).forEach(function (sid) { if (SVVP.outs[sid].identity === participant.identity) SVVP.removeTrack(sid); });
@@ -194,23 +246,38 @@ var SyncVerseVoiceProLib = {
                 (speakers || []).forEach(function (p) { if (p && p.identity && p !== room.localParticipant) next[p.identity] = true; });
                 SVVP.speakingIds = next;
             });
-            room.on(E.Disconnected, function () {
+            room.on(E.Disconnected, function (reason) {
                 if (SVVP.room !== room) return;
+                SVVP.disconnectReason = SVVP.reasonName(LK, reason);
                 SVVP.state = 5;
                 SVVP.clear();
             });
-            var opts = { autoSubscribe: true };
+            var opts = { autoSubscribe: false };
             if (relayOnly) opts.rtcConfig = { iceTransportPolicy: "relay" };
             return room.connect(url, token, opts).then(function () {
-                if (SVVP.room !== room) return;
+                if (SVVP.room !== room || gen !== SVVP.gen) {
+                    // Superseded while connecting: never leave a second room connected.
+                    try { room.disconnect(); } catch (e) {}
+                    return;
+                }
                 SVVP.state = 3;
                 room.remoteParticipants.forEach(function (p) {
                     SVVP.identityToPlayer[p.identity] = SVVP.playerOf(p);
-                    p.audioTrackPublications.forEach(function (pub) { if (pub.track) SVVP.addTrack(pub.track, p); });
+                    var pubs = p.trackPublications || p.audioTrackPublications;
+                    if (!pubs) return;
+                    pubs.forEach(function (pub) {
+                        SVVP.subscribe(LK, pub);
+                        if (pub.track && SVVP.isMicAudio(LK, pub)) SVVP.addTrack(pub.track, p);
+                    });
                 });
                 SVVP.applyMic();
+            }, function (e) {
+                if (SVVP.room === room) SVVP.room = null;
+                try { room.disconnect(); } catch (x) {}
+                throw e;
             });
         }).catch(function (e) {
+            if (gen !== SVVP.gen) return; // superseded: the newer attempt owns the state
             SVVP.state = 4;
             SVVP.error = e && e.message ? e.message : String(e);
         });
@@ -219,6 +286,7 @@ var SyncVerseVoiceProLib = {
 
     SyncVerseVoicePro_Disconnect: function () {
         var room = SVVP.room;
+        SVVP.gen++;
         SVVP.room = null;
         SVVP.state = 0;
         SVVP.micWanted = false;
@@ -229,6 +297,9 @@ var SyncVerseVoiceProLib = {
     SyncVerseVoicePro_State: function () { return SVVP.state; },
 
     SyncVerseVoicePro_Error: function () { return SVVP.str(SVVP.error || ""); },
+
+    // LiveKit DisconnectReason name of the last final disconnect ("" if none or not disconnected yet).
+    SyncVerseVoicePro_DisconnectReason: function () { return SVVP.str(SVVP.disconnectReason || ""); },
 
     SyncVerseVoicePro_SetMicEnabled: function (on) {
         SVVP.micWanted = !!on;
@@ -272,7 +343,7 @@ var SyncVerseVoiceProLib = {
     },
 
     // Writes the SyncVerse player ids of remote participants speaking now (LiveKit active speakers) into an int[]
-    // buffer. Returns how many it wrote. Players without an "sv.player" attribute are skipped.
+    // buffer. Returns how many it wrote. Unknown participants are skipped.
     SyncVerseVoicePro_Speaking: function (ptr, max) {
         var n = 0, base = ptr >> 2;
         Object.keys(SVVP.speakingIds).forEach(function (identity) {

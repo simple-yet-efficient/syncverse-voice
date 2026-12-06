@@ -19,6 +19,7 @@ namespace SyncVerse.Voice {
         [DllImport ("__Internal")] static extern void SyncVerseVoicePro_Disconnect ();
         [DllImport ("__Internal")] static extern int SyncVerseVoicePro_State ();
         [DllImport ("__Internal")] static extern string SyncVerseVoicePro_Error ();
+        [DllImport ("__Internal")] static extern string SyncVerseVoicePro_DisconnectReason ();
         [DllImport ("__Internal")] static extern void SyncVerseVoicePro_SetMicEnabled (int on);
         [DllImport ("__Internal")] static extern int SyncVerseVoicePro_MicState ();
         [DllImport ("__Internal")] static extern void SyncVerseVoicePro_SetDeafen (int on);
@@ -34,6 +35,7 @@ namespace SyncVerse.Voice {
         static void SyncVerseVoicePro_Disconnect () { }
         static int SyncVerseVoicePro_State () { return 0; }
         static string SyncVerseVoicePro_Error () { return ""; }
+        static string SyncVerseVoicePro_DisconnectReason () { return ""; }
         static void SyncVerseVoicePro_SetMicEnabled (int on) { }
         static int SyncVerseVoicePro_MicState () { return 0; }
         static void SyncVerseVoicePro_SetDeafen (int on) { }
@@ -52,6 +54,8 @@ namespace SyncVerse.Voice {
         /// <summary>0 idle, 1 loading, 2 connecting, 3 connected, 4 failed, 5 disconnected.</summary>
         public static int State => SyncVerseVoicePro_State ();
         public static string Error => SyncVerseVoicePro_Error () ?? "";
+        /// <summary>LiveKit DisconnectReason name of the last final disconnect (e.g. DUPLICATE_IDENTITY), empty if none.</summary>
+        public static string DisconnectReason => SyncVerseVoicePro_DisconnectReason () ?? "";
         public static void SetMicEnabled (bool on) { SyncVerseVoicePro_SetMicEnabled (on ? 1 : 0); }
         /// <summary>0 off, 1 requesting, 2 on, 3 failed.</summary>
         public static int MicState => SyncVerseVoicePro_MicState ();
@@ -91,6 +95,7 @@ namespace SyncVerse.Voice {
         }
 
         public string Error => WebGLProVoiceBridge.Error;
+        public string DisconnectReason => WebGLProVoiceBridge.DisconnectReason;
 
         public MicrophoneState MicState {
             get {
