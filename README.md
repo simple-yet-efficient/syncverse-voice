@@ -97,7 +97,7 @@ LiveKit ends the session with `DUPLICATE_IDENTITY` (the same player connected el
 `ROOM_DELETED`, or when the API answers `voice_kicked`; `ProPhase` is then `Stopped`.
 
 **Tokens.** In Pro the component skips its own capture, codec and jitter buffer and drives an `IProVoiceBackend`.
-Tokens come from `POST {ApiUrl}/voice/token` (default `https://syncverse.aqaddoura.com/api`). A new token without a
+Tokens come from `POST {ApiUrl}/voice/token` (default `https://syncverse.online/api`; the legacy `https://syncverse.aqaddoura.com/api` is still served, no redirect). A new token without a
 session is asked for with `{appId, grant}`, where the grant is a short-lived, single-use credential the room server
 signs for the joined player (`SyncVerseRoom.RequestVoiceGrant`, SDK 0.3.0 or newer). With an older SDK (0.2.x), or when
 the room server issues no grant within 3 s (`GrantTimeoutSeconds`), it sends `{appId, ticket}` with the room ticket,

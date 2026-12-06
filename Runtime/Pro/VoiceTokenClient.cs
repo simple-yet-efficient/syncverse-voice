@@ -12,7 +12,7 @@ namespace SyncVerse.Voice {
     /// project's allowed origins must include.
     /// </summary>
     public static class VoiceTokenClient {
-        public const string DefaultApiUrl = "https://syncverse.aqaddoura.com/api";
+        public const string DefaultApiUrl = "https://syncverse.online/api";
 
         /// <summary>The request body with one credential: the session if given, else the grant, else the ticket.</summary>
         public static string BuildBody (string appId, string ticket = null, string session = null, string grant = null) {

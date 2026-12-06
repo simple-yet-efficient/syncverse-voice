@@ -26,6 +26,8 @@ asmdef version define, as in 0.2.0). Pro is still a draft and WebGL-only.
 - Tests: 158 EditMode tests outside the editor (148 before): the gate, the lock, a master flipping the value 200
   times (no switch), the rate-limited write-back. `Tools~/webgl-pro-test.cjs` adds seven checks (three microphones
   from one participant, the takeover after unpublish, participants present at connect).
+- Default `ApiUrl` (`VoiceTokenClient.DefaultApiUrl`) is now `https://syncverse.online/api` (was
+  `https://syncverse.aqaddoura.com/api`, which is still served with no redirect, so shipped builds keep working).
 
 ## 0.2.0: Voice Pro hardening
 

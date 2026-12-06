@@ -112,7 +112,7 @@ Asset Store key images (Publisher Portal): icon 160×160, card 420×280, cover 1
 | 2 | Walk one avatar away | volume drops and pans |
 | 3 | Disable Voice Pro for the project in the dashboard, rejoin | `OnProVoiceError` voice_disabled, `OnTierChanged` Simple, Simple voice works, `voice.Tier` still Pro, `ActiveTier` Simple |
 | 4 | Third tab with `Tier = Simple` joins the Pro room | it follows the room: `ActiveTier` Pro |
-| 5 | Block `syncverse.aqaddoura.com/api/voice` in one tab's DevTools (request blocking), join | console shows retries with growing, jittered delays; after about a minute that tab falls back to Simple and the Pro tabs still hear it |
+| 5 | Block `syncverse.online/api/voice` in one tab's DevTools (request blocking), join | console shows retries with growing, jittered delays; after about a minute that tab falls back to Simple and the Pro tabs still hear it |
 | 6 | Deny the microphone in one tab | `IsTransmitting` stays false, `OnMicrophoneError` fires |
 | 7 | Same logged-in user in two tabs of the same room (same player) | no endless kick loop: the replaced tab stops Pro (`ProPhase` Stopped, `disconnected: DUPLICATE_IDENTITY`) |
 | 8 | Mute push-to-talk | the browser's microphone indicator goes off while not talking |
