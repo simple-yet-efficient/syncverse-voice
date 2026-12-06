@@ -5,6 +5,9 @@
 //   A page that already defines window.LivekitClient (self-hosted copy) skips the download.
 // - Audio only: connects with autoSubscribe off and subscribes only to remote microphone audio publications; video,
 //   screen share and data are never subscribed (a client that publishes them is removed by the server anyway).
+// - One microphone per participant: only the first microphone-audio publication of an identity is subscribed; extra
+//   ones stay unsubscribed (and are unsubscribed if they got subscribed). When the chosen one is unpublished, the
+//   participant's next microphone publication takes its place. Mirrors ProVoiceTrackGate in C#.
 // - Microphone: livekit publishes it with the browser's echo cancellation, noise suppression and AGC. Muting stops the
 //   capture track (stopMicTrackOnMute), so the browser releases the device and its recording indicator.
 // - Playback: each remote audio track -> MediaStreamAudioSourceNode -> gain -> dry / HRTF PannerNode by spatial blend,
@@ -41,6 +44,8 @@ var SyncVerseVoiceProLib = {
         positions: {},     // playerId -> [x, y, z]
         speakingIds: {},   // identity -> true
         identityToPlayer: {},
+        chosen: {},        // identity -> trackSid of the one microphone publication subscribed for that participant
+        extraLogged: {},   // identity -> true once an extra microphone publication was refused (warned once)
 
         loadLibrary: function () {
             if (window.LivekitClient) return Promise.resolve(window.LivekitClient);
@@ -106,11 +111,43 @@ var SyncVerseVoiceProLib = {
             return pub.kind === audio && pub.source === mic;
         },
 
-        // autoSubscribe is off: subscribe to remote microphone audio, never to anything else.
-        subscribe: function (LK, pub) {
+        // At most one microphone track per participant: true when pub is (or now becomes) the participant's chosen one.
+        offer: function (participant, pub) {
+            if (!participant || !pub || !pub.trackSid) return false;
+            var id = participant.identity;
+            if (Object.prototype.hasOwnProperty.call(SVVP.chosen, id)) return SVVP.chosen[id] === pub.trackSid;
+            SVVP.chosen[id] = pub.trackSid;
+            return true;
+        },
+
+        isChosen: function (participant, pub) {
+            return !!participant && !!pub && !!pub.trackSid && Object.prototype.hasOwnProperty.call(SVVP.chosen, participant.identity)
+                && SVVP.chosen[participant.identity] === pub.trackSid;
+        },
+
+        // autoSubscribe is off: subscribe to the participant's one remote microphone audio track, never to anything else.
+        subscribe: function (LK, pub, participant) {
             if (!pub || typeof pub.setSubscribed !== "function") return;
-            if (SVVP.isMicAudio(LK, pub)) { if (!pub.isSubscribed) pub.setSubscribed(true); }
-            else if (pub.isSubscribed) pub.setSubscribed(false);
+            if (SVVP.isMicAudio(LK, pub) && SVVP.offer(participant, pub)) { if (!pub.isSubscribed) pub.setSubscribed(true); return; }
+            if (SVVP.isMicAudio(LK, pub) && participant && !SVVP.extraLogged[participant.identity]) {
+                SVVP.extraLogged[participant.identity] = true;
+                console.warn("[SyncVerse Voice] " + participant.identity + " published more than one microphone track; only the first is played.");
+            }
+            if (pub.isSubscribed) pub.setSubscribed(false);
+        },
+
+        // The chosen microphone of a participant was unpublished: free the slot, let the next microphone take it.
+        unpublished: function (LK, pub, participant) {
+            if (!SVVP.isChosen(participant, pub)) return;
+            delete SVVP.chosen[participant.identity];
+            if (pub.track) SVVP.removeTrack(pub.track.sid || participant.identity);
+            var pubs = participant.trackPublications || participant.audioTrackPublications;
+            if (!pubs) return;
+            var next = null;
+            pubs.forEach(function (other) { if (!next && other !== pub && other.trackSid !== pub.trackSid && SVVP.isMicAudio(LK, other)) next = other; });
+            if (!next) return;
+            SVVP.subscribe(LK, next, participant);
+            if (next.track && SVVP.isChosen(participant, next)) SVVP.addTrack(next.track, participant);
         },
 
         apply: function (o) {
@@ -172,6 +209,8 @@ var SyncVerseVoiceProLib = {
             Object.keys(SVVP.outs).forEach(SVVP.removeTrack);
             SVVP.speakingIds = {};
             SVVP.identityToPlayer = {};
+            SVVP.chosen = {};
+            SVVP.extraLogged = {};
             SVVP.mic = 0;
         },
 
@@ -220,14 +259,20 @@ var SyncVerseVoiceProLib = {
             });
             SVVP.room = room;
             var E = LK.RoomEvent;
-            if (E.TrackPublished) room.on(E.TrackPublished, function (pub, participant) { if (SVVP.room === room) SVVP.subscribe(LK, pub); });
+            if (E.TrackPublished) room.on(E.TrackPublished, function (pub, participant) { if (SVVP.room === room) SVVP.subscribe(LK, pub, participant); });
+            if (E.TrackUnpublished) room.on(E.TrackUnpublished, function (pub, participant) { if (SVVP.room === room) SVVP.unpublished(LK, pub, participant); });
             room.on(E.TrackSubscribed, function (track, pub, participant) {
                 if (SVVP.room !== room) return;
-                if (pub && !SVVP.isMicAudio(LK, pub)) { if (typeof pub.setSubscribed === "function") pub.setSubscribed(false); return; }
+                if (!pub || !SVVP.isMicAudio(LK, pub) || !SVVP.isChosen(participant, pub)) {
+                    if (pub && typeof pub.setSubscribed === "function") pub.setSubscribed(false);
+                    return;
+                }
                 SVVP.addTrack(track, participant);
             });
             room.on(E.TrackUnsubscribed, function (track, pub, participant) { SVVP.removeTrack(track.sid || participant.identity); });
             room.on(E.ParticipantDisconnected, function (participant) {
+                delete SVVP.chosen[participant.identity];
+                delete SVVP.extraLogged[participant.identity];
                 Object.keys(SVVP.outs).forEach(function (sid) { if (SVVP.outs[sid].identity === participant.identity) SVVP.removeTrack(sid); });
                 delete SVVP.speakingIds[participant.identity];
             });
@@ -266,8 +311,8 @@ var SyncVerseVoiceProLib = {
                     var pubs = p.trackPublications || p.audioTrackPublications;
                     if (!pubs) return;
                     pubs.forEach(function (pub) {
-                        SVVP.subscribe(LK, pub);
-                        if (pub.track && SVVP.isMicAudio(LK, pub)) SVVP.addTrack(pub.track, p);
+                        SVVP.subscribe(LK, pub, p);
+                        if (pub.track && SVVP.isMicAudio(LK, pub) && SVVP.isChosen(p, pub)) SVVP.addTrack(pub.track, p);
                     });
                 });
                 SVVP.applyMic();

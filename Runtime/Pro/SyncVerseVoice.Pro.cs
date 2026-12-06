@@ -7,12 +7,14 @@ namespace SyncVerse.Voice {
     // fields, the room-level tier choice, the token flow and the per-frame sync with an IProVoiceBackend.
     public sealed partial class SyncVerseVoice {
         [Header ("Tier")]
-        [Tooltip ("Preferred tier. The room decides: the master client writes its Tier to the room property sv.voice when the room has none, and every client follows the room's value (its own Tier only while the room has none). The component never changes this field; ActiveTier is the tier in use.")]
+        [Tooltip ("Preferred tier. The room decides: the master client writes its Tier to the room property sv.voice when the room has none, and every client follows the first valid value it sees in the room (its own Tier only while the room has none); later changes are ignored. The component never changes this field; ActiveTier is the tier in use.")]
         public VoiceTier Tier = VoiceTier.Simple;
         [Tooltip ("If Pro gives up in a room (a non-retryable error, or retries with backoff exhausted), use Simple in that room. The next room starts from the room's tier again.")]
         public bool FallbackToSimple = true;
-        [Tooltip ("As master client, write Tier to the room property sv.voice when the room has none.")]
+        [Tooltip ("As master client, write Tier to the room property sv.voice when the room has none (and write the room's locked tier back if a previous master changed it).")]
         public bool PublishRoomTier = true;
+        [Tooltip ("Follow the room property sv.voice (locked to its first valid value per room). Off: always use Tier and ignore the room; use this when every build of your game ships the same Tier, so no player can choose the tier for the room.")]
+        public bool FollowRoomTier = true;
         [Tooltip ("SyncVerse API base URL (Pro voice tokens).")]
         public string ApiUrl = VoiceTokenClient.DefaultApiUrl;
         [Tooltip ("App ID for Pro voice tokens. Empty = SyncVerseSettings' App ID.")]
@@ -57,18 +59,23 @@ namespace SyncVerse.Voice {
         /// <summary>True while this frame runs the Pro path.</summary>
         bool UsingPro => activeTier == VoiceTier.Pro;
 
-        /// <summary>Picks the tier for this frame from the room property, the preference and a fallback in this room.</summary>
+        /// <summary>Picks the tier for this frame from the room property (locked to its first valid value in this room), the preference and a fallback in this room.</summary>
         void UpdateTier (SyncVerseRoom current) {
             bool joined = current != null && current.IsJoined;
             string roomValue = null;
             if (joined) {
                 current.Props.TryGetValue (VoiceTierSelector.RoomProperty, out roomValue);
-                if (PublishRoomTier && VoiceTierSelector.ShouldPublish (current.IsMasterClient, roomValue)) {
-                    roomValue = VoiceTierSelector.ToProperty (Tier);
+                string write = PublishRoomTier ? tierSelector.PublishValue (current.IsMasterClient, current, roomValue, Tier, Time.unscaledTime) : null;
+                if (write != null) {
+                    roomValue = write;
                     current.SetCustomProperties (new StringDictionary { { VoiceTierSelector.RoomProperty, roomValue } });
                 }
             }
-            var tier = tierSelector.Update (Tier, joined ? current : null, roomValue);
+            var tier = tierSelector.Update (Tier, joined ? current : null, roomValue, FollowRoomTier);
+            if (tierSelector.TakeIgnoredChange (out var ignored)) {
+                Debug.LogWarning ("[SyncVerse Voice] The room property " + VoiceTierSelector.RoomProperty + " changed to \"" + (ignored ?? "") + "\" after it was \""
+                    + VoiceTierSelector.ToProperty (tierSelector.LockedTier) + "\"; ignored: the voice tier is fixed for as long as you stay in this room.");
+            }
             if (tier != activeTier) SwitchTier (tier);
         }
 

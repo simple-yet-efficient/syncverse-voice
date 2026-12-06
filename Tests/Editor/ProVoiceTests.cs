@@ -497,6 +497,90 @@ namespace SyncVerse.Voice.Tests {
         }
 
         [Test]
+        public void TheFirstValidRoomValueIsLockedForTheRoom () {
+            var s = new VoiceTierSelector ();
+            var a = new FakeRoom ();
+            Assert.AreEqual (VoiceTier.Pro, s.Update (VoiceTier.Pro, a, null), "the preference while the room has none");
+            Assert.IsFalse (s.Locked);
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, a, "simple"), "the first valid value wins");
+            Assert.IsTrue (s.Locked);
+            Assert.AreEqual (VoiceTier.Simple, s.LockedTier);
+            Assert.IsFalse (s.TakeIgnoredChange (out _));
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, a, "pro"), "a later change is ignored");
+            Assert.IsTrue (s.TakeIgnoredChange (out var ignored));
+            Assert.AreEqual ("pro", ignored);
+            Assert.IsFalse (s.TakeIgnoredChange (out _), "reported once");
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, a, ""), "deleting it is ignored too");
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, a, "garbage"));
+            Assert.IsFalse (s.TakeIgnoredChange (out _), "still reported only once per room");
+        }
+
+        [Test]
+        public void AHostileMasterFlippingTheTierCausesNoSwitches () {
+            var s = new VoiceTierSelector ();
+            var a = new FakeRoom ();
+            var last = s.Update (VoiceTier.Pro, a, "pro");
+            int switches = 0;
+            for (int i = 0; i < 200; i++) {
+                var t = s.Update (VoiceTier.Pro, a, (i % 2 == 0) ? "simple" : (i % 3 == 0 ? "" : "pro"));
+                if (t != last) switches++;
+                last = t;
+            }
+            Assert.AreEqual (0, switches);
+            Assert.AreEqual (VoiceTier.Pro, s.Active);
+        }
+
+        [Test]
+        public void TheLockIsPerRoom () {
+            var s = new VoiceTierSelector ();
+            var a = new FakeRoom ();
+            var b = new FakeRoom ();
+            s.Update (VoiceTier.Pro, a, "simple");
+            Assert.AreEqual (VoiceTier.Pro, s.Update (VoiceTier.Pro, b, "pro"), "another room locks its own value");
+            Assert.AreEqual (VoiceTier.Pro, s.Update (VoiceTier.Pro, b, "simple"));
+            s.Update (VoiceTier.Pro, null, null);
+            Assert.IsFalse (s.Locked, "leaving forgets the lock");
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, b, "simple"), "rejoining locks afresh");
+        }
+
+        [Test]
+        public void TheFallbackStillAppliesUnderTheLock () {
+            var s = new VoiceTierSelector ();
+            var a = new FakeRoom ();
+            s.Update (VoiceTier.Pro, a, "pro");
+            s.FallBack (a);
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Pro, a, "pro"));
+            Assert.IsTrue (s.Locked);
+            Assert.AreEqual (VoiceTier.Pro, s.LockedTier);
+        }
+
+        [Test]
+        public void NotFollowingTheRoomUsesThePreference () {
+            var s = new VoiceTierSelector ();
+            var a = new FakeRoom ();
+            Assert.AreEqual (VoiceTier.Pro, s.Update (VoiceTier.Pro, a, "simple", followRoom: false));
+            Assert.IsFalse (s.Locked);
+            Assert.AreEqual (VoiceTier.Simple, s.Update (VoiceTier.Simple, a, "pro", followRoom: false));
+        }
+
+        [Test]
+        public void TheMasterPublishesItsPreferenceThenDefendsTheLockAtALimitedRate () {
+            var s = new VoiceTierSelector { RepublishInterval = 10f };
+            var a = new FakeRoom ();
+            Assert.IsNull (s.PublishValue (false, a, null, VoiceTier.Pro, 0f), "only the master client writes");
+            Assert.IsNull (s.PublishValue (true, null, null, VoiceTier.Pro, 0f), "only in a room");
+            Assert.AreEqual ("pro", s.PublishValue (true, a, null, VoiceTier.Pro, 0f), "missing: write the preference");
+            s.Update (VoiceTier.Pro, a, "pro");
+            Assert.IsNull (s.PublishValue (true, a, "pro", VoiceTier.Simple, 1f), "matches the lock: nothing to write");
+            Assert.IsNull (s.PublishValue (true, a, "simple", VoiceTier.Simple, 5f), "changed: rate-limited");
+            Assert.AreEqual ("pro", s.PublishValue (true, a, "simple", VoiceTier.Simple, 11f), "changed: the locked value, not the preference");
+            Assert.IsNull (s.PublishValue (true, a, "", VoiceTier.Simple, 12f));
+            Assert.AreEqual ("pro", s.PublishValue (true, a, "", VoiceTier.Simple, 21.5f));
+            var b = new FakeRoom ();
+            Assert.IsNull (s.PublishValue (true, b, "simple", VoiceTier.Pro, 22f), "another room with a value: not ours to change");
+        }
+
+        [Test]
         public void TheComponentNeverAssignsTier () {
             // Static check on the source: the only assignment to the public Tier field is its declaration.
             var dir = FindRuntime ();
@@ -520,6 +604,56 @@ namespace SyncVerse.Voice.Tests {
             if (System.IO.File.Exists (System.IO.Path.Combine (cwd, "Pro", "SyncVerseVoice.Pro.cs"))) return cwd;
             var inPackage = System.IO.Path.GetFullPath ("Packages/com.syncverse.voice/Runtime");
             return System.IO.Directory.Exists (inPackage) ? inPackage : null;
+        }
+    }
+
+    public class ProVoiceTrackGateTests {
+        [Test]
+        public void TheFirstMicrophoneOfAParticipantWins () {
+            var g = new ProVoiceTrackGate ();
+            Assert.IsTrue (g.Offer ("p:1", "TR_A"));
+            Assert.IsFalse (g.Offer ("p:1", "TR_B"), "a second microphone of the same participant");
+            Assert.IsFalse (g.Offer ("p:1", "TR_C"));
+            Assert.IsTrue (g.Offer ("p:1", "TR_A"), "offering the chosen one again is fine");
+            Assert.IsTrue (g.Offer ("p:2", "TR_B"), "other participants have their own slot");
+            Assert.IsTrue (g.IsChosen ("p:1", "TR_A"));
+            Assert.IsFalse (g.IsChosen ("p:1", "TR_B"));
+            Assert.AreEqual (2, g.Count);
+        }
+
+        [Test]
+        public void UnpublishingTheChosenOneFreesTheSlot () {
+            var g = new ProVoiceTrackGate ();
+            g.Offer ("p:1", "TR_A");
+            Assert.IsFalse (g.Offer ("p:1", "TR_B"));
+            Assert.IsFalse (g.Release ("p:1", "TR_B"), "an extra going away changes nothing");
+            Assert.IsTrue (g.IsChosen ("p:1", "TR_A"));
+            Assert.IsTrue (g.Release ("p:1", "TR_A"));
+            Assert.IsTrue (g.Offer ("p:1", "TR_B"), "the next one takes its place");
+            Assert.IsFalse (g.Offer ("p:1", "TR_C"));
+        }
+
+        [Test]
+        public void LeavingAndClearingForget () {
+            var g = new ProVoiceTrackGate ();
+            g.Offer ("p:1", "TR_A");
+            g.Offer ("p:2", "TR_B");
+            g.Forget ("p:1");
+            Assert.IsTrue (g.Offer ("p:1", "TR_Z"));
+            g.Clear ();
+            Assert.AreEqual (0, g.Count);
+            Assert.IsTrue (g.Offer ("p:2", "TR_Y"));
+        }
+
+        [Test]
+        public void MissingIdsAreNeverChosen () {
+            var g = new ProVoiceTrackGate ();
+            Assert.IsFalse (g.Offer (null, "TR_A"));
+            Assert.IsFalse (g.Offer ("p:1", null));
+            Assert.IsFalse (g.Offer ("p:1", ""));
+            Assert.IsFalse (g.IsChosen ("p:1", null));
+            Assert.AreEqual (0, g.Count);
+            g.Forget (null);
         }
     }
 
