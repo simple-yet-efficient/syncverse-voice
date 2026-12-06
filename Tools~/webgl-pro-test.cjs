@@ -4,6 +4,7 @@
 //   1. the pinned livekit-client loads from jsdelivr with its SRI hash, and a connect to a dead URL ends in Failed;
 //   2. a wrong SRI hash is refused (Failed, error names the integrity check);
 //   3. with a stub LivekitClient (no network): connect with autoSubscribe off, subscriptions to microphone audio only,
+//      at most one microphone track per participant (first wins, extras refused, the next takes over on unpublish),
 //      mic publish options and stopMicTrackOnMute, a remote track routed through a panner with Unity -> Web Audio z
 //      flip, player mapping by identity "p:<n>" + "sv.player", unknown and unconfigured participants muted, speaking
 //      ids, deafen, the disconnect reason, two quick Connect calls leaving one room, disconnect.
@@ -36,7 +37,7 @@ var sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms);
 const stub = `
 window.stubLog = { micCalls: [], connect: null, rooms: [], connectDelay: 0 };
 (function () {
-    var E = { TrackPublished: "tp", TrackSubscribed: "ts", TrackUnsubscribed: "tu", ParticipantDisconnected: "pd", ParticipantAttributesChanged: "pa",
+    var E = { TrackPublished: "tp", TrackUnpublished: "tup", TrackSubscribed: "ts", TrackUnsubscribed: "tu", ParticipantDisconnected: "pd", ParticipantAttributesChanged: "pa",
               ActiveSpeakersChanged: "as", Disconnected: "d" };
     function Room(opts) { this.opts = opts; this.handlers = {}; this.remoteParticipants = new Map();
         this.localParticipant = { identity: "me", setMicrophoneEnabled: function (on, o) { stubLog.micCalls.push([on, o]); return Promise.resolve(); } };
@@ -46,12 +47,15 @@ window.stubLog = { micCalls: [], connect: null, rooms: [], connectDelay: 0 };
     Room.prototype.emit = function (ev) { var a = [].slice.call(arguments, 1); (this.handlers[ev] || []).forEach(function (f) { f.apply(null, a); }); };
     Room.prototype.connect = function (url, token, opts) {
         stubLog.connect = { url: url, token: token, opts: opts };
+        var self = this;
+        (stubLog.pre || []).forEach(function (p) { self.remoteParticipants.set(p.identity, p); });
         var d = stubLog.connectDelay;
         return d ? new Promise(function (r) { setTimeout(r, d); }) : Promise.resolve();
     };
     Room.prototype.disconnect = function () { this.disconnected = true; };
+    var nextSid = 1;
     window.stubPub = function (kind, source) {
-        return { kind: kind, source: source, isSubscribed: false, setSubscribed: function (on) { this.isSubscribed = on; } };
+        return { kind: kind, source: source, trackSid: "PUB_" + (nextSid++), isSubscribed: false, setSubscribed: function (on) { this.isSubscribed = on; } };
     };
     window.LivekitClient = { Room: Room, RoomEvent: E, Track: { Kind: { Audio: "audio", Video: "video" }, Source: { Microphone: "microphone", Camera: "camera" } },
                              DisconnectReason: { 0: "UNKNOWN_REASON", 2: "DUPLICATE_IDENTITY", 9: "SIGNAL_CLOSE", DUPLICATE_IDENTITY: 2, SIGNAL_CLOSE: 9 } };
@@ -78,7 +82,7 @@ window.realLibrary = async function () {
     var LK = window.LivekitClient || {};
     out.reasonNames = !!LK.DisconnectReason && LK.DisconnectReason[2] === "DUPLICATE_IDENTITY" && LK.DisconnectReason[4] === "PARTICIPANT_REMOVED" && LK.DisconnectReason[5] === "ROOM_DELETED";
     out.trackEnums = !!LK.Track && LK.Track.Kind.Audio === "audio" && LK.Track.Source.Microphone === "microphone";
-    out.trackPublishedEvent = !!LK.RoomEvent && LK.RoomEvent.TrackPublished === "trackPublished";
+    out.trackPublishedEvent = !!LK.RoomEvent && LK.RoomEvent.TrackPublished === "trackPublished" && LK.RoomEvent.TrackUnpublished === "trackUnpublished";
     out.error = UTF8ToString(L.SyncVerseVoicePro_Error());
     L.SyncVerseVoicePro_Disconnect();
     return out;
@@ -135,9 +139,14 @@ window.stubFlow = async function () {
     L.SyncVerseVoicePro_SetPlayerParams(8, 1, 0, 1, 2, 40);
     L.SyncVerseVoicePro_SetPlayerParams(9, 1, 0, 1, 2, 40);
     out.unknownGains = unknowns.map(function (u, i) {
-        stubRoom.emit("ts", { kind: "audio", sid: "TR_U" + i, mediaStreamTrack: dest2.stream.getAudioTracks()[0] }, stubPub("audio", "microphone"), u);
+        var up = stubPub("audio", "microphone");
+        stubRoom.emit("tp", up, u);
+        stubRoom.emit("ts", { kind: "audio", sid: "TR_U" + i, mediaStreamTrack: dest2.stream.getAudioTracks()[0] }, up, u);
         var x = SVVP.outs["TR_U" + i];
-        return x ? x.gain.gain.value + "/" + x.playerId : "none";
+        var r = x ? x.gain.gain.value + "/" + x.playerId : "none";
+        SVVP.removeTrack("TR_U" + i);
+        delete SVVP.chosen[u.identity]; // two of them share the identity "p:8"
+        return r;
     });
     stubRoom.emit("as", unknowns);
     var p0 = _malloc(64 * 4);
@@ -169,6 +178,33 @@ window.stubFlow = async function () {
     stubRoom.emit("pa", { "sv.player": "7" }, bob);
     out.restored = SVVP.outs["TR_1"].playerId === 7 && Math.abs(SVVP.outs["TR_1"].gain.gain.value - 0.5) < 1e-6;
 
+    // One microphone per participant (review N1): carol publishes three microphone tracks.
+    var carol = { identity: "p:5", attributes: { "sv.player": "5" }, trackPublications: new Map() };
+    var cm = [stubPub("audio", "microphone"), stubPub("audio", "microphone"), stubPub("audio", "microphone")];
+    cm[2].isSubscribed = true; // e.g. subscribed by an older client before the rule
+    var ctr = cm.map(function (p, i) { var o3 = ctx.createOscillator(), d3 = ctx.createMediaStreamDestination(); o3.connect(d3); o3.start();
+        return { kind: "audio", sid: "TR_C" + i, mediaStreamTrack: d3.stream.getAudioTracks()[0] }; });
+    cm.forEach(function (p) { carol.trackPublications.set(p.trackSid, p); stubRoom.emit("tp", p, carol); });
+    out.oneMicSubscribed = [cm[0].isSubscribed, cm[1].isSubscribed, cm[2].isSubscribed];
+    cm.forEach(function (p, i) { stubRoom.emit("ts", ctr[i], p, carol); });
+    out.oneMicRouted = [!!SVVP.outs["TR_C0"], !!SVVP.outs["TR_C1"], !!SVVP.outs["TR_C2"]];
+    out.oneMicExtrasDropped = !cm[1].isSubscribed && !cm[2].isSubscribed;
+    out.oneMicCount = L.SyncVerseVoicePro_RemoteCount(); // bob + carol
+    // The chosen one is unpublished: the next microphone takes its place, the third stays off.
+    carol.trackPublications.delete(cm[0].trackSid);
+    cm[0].track = ctr[0];
+    stubRoom.emit("tu", ctr[0], cm[0], carol);
+    stubRoom.emit("tup", cm[0], carol);
+    out.takeover = [cm[1].isSubscribed, cm[2].isSubscribed, SVVP.chosen["p:5"] === cm[1].trackSid, !SVVP.outs["TR_C0"]];
+    stubRoom.emit("ts", ctr[1], cm[1], carol);
+    out.takeoverRouted = !!SVVP.outs["TR_C1"] && !SVVP.outs["TR_C2"] && L.SyncVerseVoicePro_RemoteCount() === 2;
+    // Unpublishing an extra (not chosen) changes nothing.
+    carol.trackPublications.delete(cm[2].trackSid);
+    stubRoom.emit("tup", cm[2], carol);
+    out.extraUnpublishNoop = SVVP.chosen["p:5"] === cm[1].trackSid && !!SVVP.outs["TR_C1"];
+    stubRoom.emit("pd", carol);
+    out.carolForgotten = !Object.prototype.hasOwnProperty.call(SVVP.chosen, "p:5") && !SVVP.outs["TR_C1"];
+
     stubRoom.emit("pd", bob);
     out.afterLeave = L.SyncVerseVoicePro_RemoteCount();
 
@@ -177,6 +213,18 @@ window.stubFlow = async function () {
     out.reason = UTF8ToString(L.SyncVerseVoicePro_DisconnectReason());
     L.SyncVerseVoicePro_Disconnect();
     out.idle = L.SyncVerseVoicePro_State();
+
+    // Participants already in the room at connect: only the first microphone of each is subscribed.
+    var dave = { identity: "p:6", attributes: { "sv.player": "6" }, trackPublications: new Map() };
+    var dm = [stubPub("audio", "microphone"), stubPub("audio", "microphone")];
+    dm.forEach(function (p) { dave.trackPublications.set(p.trackSid, p); });
+    stubLog.pre = [dave];
+    L.SyncVerseVoicePro_Connect(cstr("wss://voice.example"), cstr("tok2"), 0);
+    await waitState([1, 2], 2000);
+    stubLog.pre = null;
+    out.snapshotOneMic = dm[0].isSubscribed && !dm[1].isSubscribed;
+    L.SyncVerseVoicePro_Disconnect();
+    out.chosenClearedOnDisconnect = Object.keys(SVVP.chosen).length === 0;
 
     // Reason by number without the library's enum (fallback table).
     L.SyncVerseVoicePro_Connect(cstr("wss://voice.example"), cstr("tok3"), 0);
@@ -283,6 +331,13 @@ window.stubFlow = async function () {
         ["deafen silences", s.deafGain === 0],
         ["sv.player not matching the identity mutes", s.mismatchMuted],
         ["matching again restores", s.restored],
+        ["one mic per participant: only the first of three subscribed", JSON.stringify(s.oneMicSubscribed) === "[true,false,false]"],
+        ["one mic per participant: extras never routed, a pre-subscribed extra is unsubscribed", JSON.stringify(s.oneMicRouted) === "[true,false,false]" && s.oneMicExtrasDropped && s.oneMicCount === 2],
+        ["chosen mic unpublished: the next one takes over, the third stays off", JSON.stringify(s.takeover) === "[true,false,true,true]" && s.takeoverRouted],
+        ["unpublishing an extra changes nothing", s.extraUnpublishNoop],
+        ["participant leaving frees the slot", s.carolForgotten],
+        ["participants present at connect: one mic each", s.snapshotOneMic],
+        ["Disconnect clears the choices", s.chosenClearedOnDisconnect],
         ["participant leaving removes the track", s.afterLeave === 0],
         ["room disconnect -> Disconnected", s.disconnectedState === 5],
         ["disconnect reason passed (DUPLICATE_IDENTITY)", s.reason === "DUPLICATE_IDENTITY"],

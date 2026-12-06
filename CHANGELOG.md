@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.2.1: Voice Pro re-review fixes (N1, N5)
+
+Patch: no breaking change, still depends on `com.syncverse.unity` 0.2.0 (voice grants switch on with 0.3.0 through the
+asmdef version define, as in 0.2.0). Pro is still a draft and WebGL-only.
+
+- One microphone per participant (N1): the WebGL backend and the native draft subscribe to at most one microphone
+  audio track per remote participant. The first one seen wins; further microphone publications from the same
+  participant stay unsubscribed (one that got subscribed anyway is unsubscribed and never played) and a warning is
+  logged once per participant. When the chosen track is unpublished, the participant's next microphone publication
+  takes its place; leaving or disconnecting clears the choice. New pure helper `ProVoiceTrackGate` (shared rule,
+  mirrored in `SyncVerseVoicePro.jslib`). The server-side limit (remove a participant with more than one track) is
+  the cloud's half of N1.
+- Room tier lock (N5): the first valid `sv.voice` value a client sees in a room is kept for as long as it stays in that
+  room. Later changes, including deleting the property, are ignored and logged once, so a hostile or buggy master
+  client can no longer flip the room between Pro and Simple (which made every client leave and re-mint). Within one
+  room the tier now changes at most twice, both times because of this client's own join: preference → the room's
+  first value, and Pro → Simple on a fallback. A master client whose room value no longer matches its lock writes the
+  locked value back, at most once every 10 s (`VoiceTierSelector.RepublishInterval`). New
+  `SyncVerseVoice.FollowRoomTier` (default on): off ignores `sv.voice` and always uses `Tier`, for games where every
+  build ships the same tier so no player chooses it. `VoiceTierSelector`: `Locked`, `LockedTier`,
+  `PublishValue (...)`, `TakeIgnoredChange (out value)`, `Update (..., followRoom)`.
+- Residual: the room's first value still comes from whoever creates the room. Taking the tier from the voice token
+  endpoint (a project setting) would close that; it needs a cloud change and is not part of this release.
+- Tests: 158 EditMode tests outside the editor (148 before): the gate, the lock, a master flipping the value 200
+  times (no switch), the rate-limited write-back. `Tools~/webgl-pro-test.cjs` adds seven checks (three microphones
+  from one participant, the takeover after unpublish, participants present at connect).
+
 ## 0.2.0: Voice Pro hardening
 
 Fixes from the Voice Pro security review (2026-12-06). Pro is still a draft and WebGL-only.

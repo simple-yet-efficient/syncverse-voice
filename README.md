@@ -4,16 +4,17 @@ Voice chat for [SyncVerse](https://github.com/simple-yet-efficient/syncverse-uni
 other from their avatars' positions. It runs on Windows, macOS, Linux, Android, iOS and WebGL, and it needs no extra
 server: Opus packets travel over the room connection SyncVerse already has.
 
-Version 0.2.0 is a draft. It compiles and its codec tests pass, but nobody has spoken into it yet. See the status
+Version 0.2.1 is a draft. It compiles and its codec tests pass, but nobody has spoken into it yet. See the status
 table.
 
 ## Install
 
 Unity 2021.3 or newer. Add both packages to `Packages/manifest.json` (UPM cannot resolve git dependencies of git
-packages, so the SDK line is needed even though this package declares it):
+packages, so the SDK line is needed even though this package declares it). The package works with the SDK 0.2.x;
+0.3.0 or newer turns on voice grants for Pro (below):
 
 ```json
-"com.syncverse.unity": "https://github.com/simple-yet-efficient/syncverse-unity.git#v0.2.0",
+"com.syncverse.unity": "https://github.com/simple-yet-efficient/syncverse-unity.git#v0.3.0",
 "com.syncverse.voice": "https://github.com/simple-yet-efficient/syncverse-voice.git"
 ```
 
@@ -58,7 +59,7 @@ version, SyncVerse > Voice > Create Voice Peer Prefab builds one in `Assets/Reso
 | Extra server | none | SyncVerse Cloud with Voice Pro enabled for the project |
 | Echo cancellation | WebGL only (browser) | everywhere WebRTC runs (browser, LiveKit SDK APM) |
 | Platforms | all | **WebGL only.** The native backend for players and the editor (LiveKit Unity SDK) is an unsupported draft that has never run on a device, see [docs/pro-native.md](docs/pro-native.md) |
-| Media | voice packets only | microphone audio only: clients subscribe to remote microphone tracks and nothing else, and the voice server removes any participant that publishes video, screen share or data |
+| Media | voice packets only | microphone audio only: clients subscribe to one remote microphone track per participant (the first; extras are ignored) and nothing else, and the voice server removes any participant that publishes video, screen share or data |
 
 ```csharp
 voice.Tier = VoiceTier.Pro;          // your preference; the room decides (below). Never changed by the component.
@@ -73,6 +74,11 @@ Debug.Log (voice.ActiveTier);        // the tier running now
 - The room property `sv.voice` is `"pro"` or `"simple"`. The master client writes its own `Tier` there when the room has
   none (on join, and when it becomes master; turn off `PublishRoomTier` to manage the property yourself). Every
   client follows the room's value, and uses its own `Tier` only while the room has none.
+- The first valid value a client sees in a room is locked for as long as it stays in that room. Later changes (or
+  deleting the property) are ignored with one warning, so a master client cannot flip everyone between Pro and
+  Simple. A master whose room value differs from its lock writes the locked value back, at most every 10 s. The
+  room's first value still comes from whoever created the room: if every build of your game ships the same `Tier`,
+  turn off `FollowRoomTier` and the room property is ignored altogether.
 - `Tier` is a preference and is never overwritten. `ActiveTier` (read-only) is what runs: the room's tier, or Simple
   after a Pro fallback in this room (`ProFellBack`).
 - Pro clients also play Simple packets, so a player who had to fall back is still heard by everyone. (A Simple client
@@ -138,7 +144,7 @@ scripting define.
 |---|---|
 | Implemented | yes: capture, VAD/push-to-talk, Opus, relay transport, jitter buffer, spatial playback, WebGL bridge, editor menus, sample |
 | Compiles | yes: Unity 6000.3.30f1 and 2021.3.41f1, WebGL / Standalone / Android / iOS players and the editor (licence-free check, below) |
-| Tested (local server) | logic only: 36 EditMode tests outside the editor; the WebGL jslib in headless Chromium with a fake mic. No voice has gone through a server yet |
+| Tested (local server) | logic only: 158 EditMode tests outside the editor; the WebGL jslib in headless Chromium with a fake mic. No voice has gone through a server yet |
 | Tested (hosted) | no |
 | Needs PC | yes: two clients talking in the editor + a build, a WebGL build in two tabs, prefab import. See [docs/MOHAMMED-CHECKLIST.md](docs/MOHAMMED-CHECKLIST.md) |
 | Pro tier | draft: token flow (grant / ticket / session), retries with backoff, room-level tier, WebGL backend written, compiled and tested outside Unity (below). The native backend is an unsupported draft. No Pro call has been made from Unity yet |
@@ -161,14 +167,14 @@ Per part:
 | WebGL jslib bridge | yes | C# side yes | `Tools~/webgl-bridge-test.cjs`: mic capture, read, playback, destroy in headless Chromium (AudioWorklet and ScriptProcessor paths) | yes: real WebGL build in Chrome, Firefox, Safari |
 | Editor menus | yes | yes | no | yes |
 | Sample (`Samples~/VoiceDemo`) | yes | yes | no | yes |
-| Pro: token client, JSON, retry policy, tier selection, state machine | yes | yes | 112 EditMode tests (backoff bounds, non-retryable stops, final disconnect reasons, room tier, fallback per room, identity rules, transmit state) | no |
+| Pro: token client, JSON, retry policy, tier selection, state machine, one-microphone gate | yes | yes | 122 EditMode tests (backoff bounds, non-retryable stops, final disconnect reasons, room tier and its lock, fallback per room, identity rules, transmit state, one microphone per participant) | no |
 | Pro: `SyncVerseVoice` Pro path (`SyncVerseVoice.Pro.cs`) | yes | yes | no | yes: Pro join, room tier, fallback to Simple, Pro hearing Simple |
-| Pro: WebGL jslib (`SyncVerseVoicePro.jslib`) | yes | C# side yes | `Tools~/webgl-pro-test.cjs`: real livekit-client loads with SRI, wrong hash refused, its enums match; stub room: autoSubscribe off, microphone-only subscriptions, unknown participants muted, mic options and release on mute, panner, z flip, speaking, deafen, disconnect reason, two quick connects | yes: WebGL build in two tabs against Voice Pro |
+| Pro: WebGL jslib (`SyncVerseVoicePro.jslib`) | yes | C# side yes | `Tools~/webgl-pro-test.cjs`: real livekit-client loads with SRI, wrong hash refused, its enums match; stub room: autoSubscribe off, microphone-only subscriptions, one microphone per participant (first wins, takeover after unpublish), unknown participants muted, mic options and release on mute, panner, z flip, speaking, deafen, disconnect reason, two quick connects | yes: WebGL build in two tabs against Voice Pro |
 | Pro: LiveKit native backend (`SYNCVERSE_VOICE_LIVEKIT`) | unsupported draft | yes, against the LiveKit Unity SDK 2.1.1 source | no, never run | yes: install the SDK, editor + build + phone ([docs/pro-native.md](docs/pro-native.md)) |
 
 "Compiles" means `Tools~/compile-check.sh` with the GameCI images for Unity 6000.3.30f1 and 2021.3.41f1, for the
 WebGL, Standalone, Android, iOS players and the editor. "Tested" means the EditMode tests ran outside the editor with
-that script: 148 passed on the 6000.3 image, 2026-12-06, against com.syncverse.unity 0.3.0 (voice grants) and 0.2.1 (ticket path) (the 2021.3 image has no NUnit, so there it only compiles).
+that script: 158 passed on the 6000.3 image, 2026-12-06 (0.2.1), against com.syncverse.unity 0.3.0 (voice grants) and 0.2.1 (ticket path) (the 2021.3 image has no NUnit, so there it only compiles).
 With the LiveKit Unity SDK source mounted at `/livekit`, the script also compiles the native Pro backend.
 
 ## Development

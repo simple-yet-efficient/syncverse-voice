@@ -13,7 +13,9 @@ namespace SyncVerse.Voice {
     /// Compiled only with the SYNCVERSE_VOICE_LIVEKIT define (see docs/pro-native.md).
     /// UNSUPPORTED DRAFT: it compiles against the SDK source but has never run on a device or in the editor. Do not
     /// ship it; WebGL is the only supported Pro platform.
-    /// Same rules as the WebGL backend: auto-subscribe off and only remote microphone audio subscribed; a participant
+    /// Same rules as the WebGL backend: auto-subscribe off and only remote microphone audio subscribed, at most one
+    /// microphone track per participant (<see cref="ProVoiceTrackGate"/>: the first wins, extras stay unsubscribed, the
+    /// next one takes over when the chosen one is unpublished); a participant
     /// plays only when it is a known player (identity <c>p:&lt;n&gt;</c> matching <c>sv.player</c>) that
     /// <see cref="SetPlayerParams"/> configured; the microphone is unpublished and the device released while muted.
     /// Capture: <see cref="MicrophoneSource"/> with WebRTC AEC/NS/AGC. Playback: one <see cref="AudioStream"/> per remote
@@ -59,6 +61,8 @@ namespace SyncVerse.Voice {
         readonly Dictionary<string, Remote> remotes = new Dictionary<string, Remote> ();
         readonly Dictionary<ushort, PlayerParams> players = new Dictionary<ushort, PlayerParams> ();
         readonly HashSet<ushort> speaking = new HashSet<ushort> ();
+        readonly ProVoiceTrackGate gate = new ProVoiceTrackGate ();
+        readonly HashSet<string> extraLogged = new HashSet<string> ();
 
         public ProVoiceState State { get; private set; } = ProVoiceState.Idle;
         public string Error { get; private set; } = "";
@@ -75,6 +79,7 @@ namespace SyncVerse.Voice {
             }
             room = new Room ();
             room.TrackPublished += OnTrackPublished;
+            room.TrackUnpublished += OnTrackUnpublished;
             room.TrackSubscribed += OnTrackSubscribed;
             room.TrackUnsubscribed += OnTrackUnsubscribed;
             room.ParticipantDisconnected += OnParticipantDisconnected;
@@ -95,8 +100,11 @@ namespace SyncVerse.Voice {
             foreach (var r in remotes.Values) DestroyRemote (r);
             remotes.Clear ();
             speaking.Clear ();
+            gate.Clear ();
+            extraLogged.Clear ();
             if (room != null) {
                 room.TrackPublished -= OnTrackPublished;
+                room.TrackUnpublished -= OnTrackUnpublished;
                 room.TrackSubscribed -= OnTrackSubscribed;
                 room.TrackUnsubscribed -= OnTrackUnsubscribed;
                 room.ParticipantDisconnected -= OnParticipantDisconnected;
@@ -147,7 +155,7 @@ namespace SyncVerse.Voice {
                     State = ProVoiceState.Connected;
                     // Auto-subscribe is off: subscribe to the microphones already published.
                     foreach (var participant in room.RemoteParticipants.Values) {
-                        foreach (var publication in participant.Tracks.Values) Subscribe (publication);
+                        foreach (var publication in participant.Tracks.Values) Subscribe (publication, participant);
                     }
                 }
             }
@@ -260,19 +268,36 @@ namespace SyncVerse.Voice {
             return publication != null && publication.Kind == TrackKind.KindAudio && publication.Source == TrackSource.SourceMicrophone;
         }
 
-        /// <summary>Auto-subscribe is off: microphone audio only, never video, screen share or data.</summary>
-        static void Subscribe (TrackPublication publication) {
-            if (publication is RemoteTrackPublication remote && IsMicAudio (remote)) {
+        /// <summary>
+        /// Auto-subscribe is off: microphone audio only, never video, screen share or data, and only the participant's
+        /// one chosen microphone track (<see cref="gate"/>); an extra one is unsubscribed.
+        /// </summary>
+        void Subscribe (TrackPublication publication, Participant participant) {
+            if (!(publication is RemoteTrackPublication remote) || !IsMicAudio (remote) || participant == null) return;
+            if (gate.Offer (participant.Identity, remote.Sid)) {
                 try { remote.SetSubscribed (true); } catch (Exception e) { Debug.LogWarning ("[SyncVerse Voice] LiveKit subscribe: " + e.Message); }
+            } else {
+                if (extraLogged.Add (participant.Identity)) Debug.LogWarning ("[SyncVerse Voice] " + participant.Identity + " published more than one microphone track; only the first is played.");
+                if (remote.Subscribed) { try { remote.SetSubscribed (false); } catch (Exception) { } }
             }
         }
 
         void OnTrackPublished (RemoteTrackPublication publication, RemoteParticipant participant) {
-            Subscribe (publication);
+            Subscribe (publication, participant);
+        }
+
+        void OnTrackUnpublished (RemoteTrackPublication publication, RemoteParticipant participant) {
+            if (publication == null || participant == null || !gate.Release (participant.Identity, publication.Sid)) return;
+            // The chosen microphone went away: another microphone publication of the same participant may take its place.
+            foreach (var other in participant.Tracks.Values) {
+                if (other == null || other.Sid == publication.Sid || !IsMicAudio (other)) continue;
+                Subscribe (other, participant);
+                if (gate.IsChosen (participant.Identity, other.Sid)) break;
+            }
         }
 
         void OnTrackSubscribed (IRemoteTrack track, RemoteTrackPublication publication, RemoteParticipant participant) {
-            if (!IsMicAudio (publication)) {
+            if (!IsMicAudio (publication) || participant == null || !gate.IsChosen (participant.Identity, publication.Sid)) {
                 try { publication?.SetSubscribed (false); } catch (Exception) { }
                 return;
             }
@@ -302,6 +327,8 @@ namespace SyncVerse.Voice {
         }
 
         void OnParticipantDisconnected (Participant participant) {
+            gate.Forget (participant.Identity);
+            extraLogged.Remove (participant.Identity);
             if (remotes.TryGetValue (participant.Identity, out var r)) {
                 DestroyRemote (r);
                 remotes.Remove (participant.Identity);
