@@ -208,6 +208,17 @@ The Pro jslib the same way (`OFFLINE=1` skips the two checks that download livek
 PLAYWRIGHT=/path/to/node_modules/playwright CHROME=/path/to/chrome node "Tools~/webgl-pro-test.cjs"
 ```
 
+## Docs and help
+
+- [Voice: Simple vs Pro](https://syncverse.online/docs/voice)
+- [Voice quickstart](https://syncverse.online/docs/voice-quickstart)
+- [Text chat](https://syncverse.online/docs/chat)
+- [Unity SDK guide](https://syncverse.online/docs/sdk-unity)
+- [Choose your SDK](https://syncverse.online/docs/choose-sdk): every engine SDK side by side, with its status
+- [Troubleshooting and FAQ](https://syncverse.online/docs/troubleshooting): connection refusals, tickets, CORS and allowed origins, WebGL frames, microphone permissions, iOS and Android
+- [Report a bug](https://syncverse.online/docs/report-a-bug): where issues go and what to include
+- Product page: [VoiceVerse](https://voiceverse.online); live demo: https://voice.syncverse.online
+
 ## License
 
 MIT, see [LICENSE.md](LICENSE.md). The vendored Concentus DLL is under the Opus BSD 3-clause licence
