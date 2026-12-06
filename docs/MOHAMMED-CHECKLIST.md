@@ -14,7 +14,7 @@ plugin to build for any platform.
 - Unity Hub with **Unity 6000.3.30f1**, modules: WebGL Build Support, Windows Build Support (IL2CPP). Android Build
   Support only if you will test a phone (section 6).
 - Git on PATH.
-- A SyncVerse Cloud App ID: sign in at https://syncverse.aqaddoura.com/login?plan=free, create a project, copy its
+- A SyncVerse Cloud App ID: sign in at https://syncverse.online/login?plan=free, create a project, copy its
   App ID. (Or a local server: clone `simple-yet-efficient/syncverse-server`, `npm install && npm run build &&
   PORT=9000 npm start`.)
 - Headphones. Desktop builds have no echo cancellation; with speakers the two clients feed back.
