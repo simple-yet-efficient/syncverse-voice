@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Declare the `com.unity.modules.androidjni` dependency. `UnityMicrophoneSource` uses `UnityEngine.Android.Permission`
+  for the RECORD_AUDIO prompt, so Android builds failed with CS0103 in projects that don't enable that built-in module.
+
 ## 0.2.1: Voice Pro re-review fixes (N1, N5)
 
 Patch: no breaking change, still depends on `com.syncverse.unity` 0.2.0 (voice grants switch on with 0.3.0 through the
