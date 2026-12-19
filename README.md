@@ -177,6 +177,10 @@ WebGL, Standalone, Android, iOS players and the editor. "Tested" means the EditM
 that script: 158 passed on the 6000.3 image, 2026-12-06 (0.2.1), against com.syncverse.unity 0.3.0 (voice grants) and 0.2.1 (ticket path) (the 2021.3 image has no NUnit, so there it only compiles).
 With the LiveKit Unity SDK source mounted at `/livekit`, the script also compiles the native Pro backend.
 
+## Deploying
+
+The simple option needs no server. For the professional LiveKit/WebRTC option see [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## Development
 
 Same conventions as syncverse-unity: namespace `SyncVerse.Voice`, C# 9, no `record`/`init`, a space before call
