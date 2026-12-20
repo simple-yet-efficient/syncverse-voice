@@ -3,7 +3,8 @@
     "rootNamespace": "SyncVerse.Voice.Editor",
     "references": [
         "SyncVerse",
-        "SyncVerse.Voice"
+        "SyncVerse.Voice",
+        "SyncVerse.Editor"
     ],
     "includePlatforms": [
         "Editor"

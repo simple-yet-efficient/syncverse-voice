@@ -51,6 +51,13 @@ Platform notes:
 SyncVerse > Voice > Validate Setup checks the prefab and scene. If the packaged prefab does not import in your Unity
 version, SyncVerse > Voice > Create Voice Peer Prefab builds one in `Assets/Resources` and the transport uses it.
 
+### Editor panels
+
+- **Window > SyncVerse > Voice Setup**: the SyncVerse setup wizard (server, connection test) with the Voice Demo scene.
+- **Window > SyncVerse > Voice Diagnostics**: microphone, input level against the voice activity threshold, mute and
+  deafen, who is speaking (with a per-player mute) and packet rates, live in Play Mode. If the microphone is missing,
+  unplugged or denied it says how to fix it.
+
 ## Tiers
 
 | | Simple (default) | Pro |

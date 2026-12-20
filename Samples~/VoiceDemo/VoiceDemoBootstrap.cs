@@ -9,7 +9,7 @@ using UnityEngine;
 /// See README.md in this folder for the scene setup.
 /// </summary>
 public class VoiceDemoBootstrap : MonoBehaviour {
-    [Tooltip ("Empty = use the Resources/SyncVerseSettings asset (SyncVerse > Cloud Setup). Else e.g. ws://localhost:9000")]
+    [Tooltip ("Empty = use the Resources/SyncVerseSettings asset (Window > SyncVerse > Setup Wizard). Else e.g. ws://localhost:9000")]
     public string ServerUrl = "";
     public string RoomName = "voice-demo";
     [Tooltip ("Resources path of a prefab with a SyncVerseView + SyncTransform (the avatar). Empty = no avatar, voice plays non-spatially.")]
@@ -27,21 +27,36 @@ public class VoiceDemoBootstrap : MonoBehaviour {
         if (string.IsNullOrEmpty (AvatarPrefab)) voice.SpatialBlend = 0f;
 
         master.OnConnectFailed += reason => status = "connect failed: " + reason;
-        master.OnConnected += () => {
-            status = "creating / joining " + RoomName;
-            master.CreateRoom (RoomName, new RoomOptions { MaxPlayers = 16 }, res => {
-                if (res.Room == null) { status = "create failed: " + res.Status; return; }
-                room = master.ConnectToRoom (res.Room);
-                room.OnConnected += () => room.Join ("Talker" + Random.Range (100, 999));
-                room.OnJoined += () => {
-                    status = "joined as #" + room.LocalPlayer.Id;
-                    if (!string.IsNullOrEmpty (AvatarPrefab)) avatar = room.Instantiate (AvatarPrefab, Random.insideUnitSphere * 3f + Vector3.up, Quaternion.identity);
-                };
-                room.OnDisconnected += () => status = "disconnected";
-            });
-        };
+        master.OnConnected += FindOrCreate;
         if (string.IsNullOrEmpty (ServerUrl)) master.Connect ();
         else master.Connect (ServerUrl);
+    }
+
+    // The first copy creates the room, later copies (a second editor or a build) find it by name and join.
+    // Another player can create the room between our lookup and our create; look again, but not forever.
+    int createAttempts;
+
+    void FindOrCreate () {
+        status = "finding room " + RoomName;
+        master.GetRoomByName (RoomName, found => {
+            if (found.Success && found.Room != null) { Enter (found.Room); return; }
+            status = "creating room " + RoomName;
+            master.CreateRoom (RoomName, new RoomOptions { MaxPlayers = 16 }, res => {
+                if (res.Room != null) Enter (res.Room);
+                else if (res.Status == CreateRoomResponseStatus.DuplicatedNameError && ++createAttempts < 3) FindOrCreate ();
+                else status = "create failed: " + res.Status;
+            });
+        });
+    }
+
+    void Enter (RoomInfo info) {
+        room = master.ConnectToRoom (info);
+        room.OnConnected += () => room.Join ("Talker" + Random.Range (100, 999));
+        room.OnJoined += () => {
+            status = "joined as #" + room.LocalPlayer.Id;
+            if (!string.IsNullOrEmpty (AvatarPrefab)) avatar = room.Instantiate (AvatarPrefab, Random.insideUnitSphere * 3f + Vector3.up, Quaternion.identity);
+        };
+        room.OnDisconnected += () => status = "disconnected";
     }
 
     static SyncVerseVoice FindVoice () {
@@ -67,6 +82,7 @@ public class VoiceDemoBootstrap : MonoBehaviour {
     void OnGUI () {
         GUILayout.BeginArea (new Rect (10, 10, 360, Screen.height - 20), GUI.skin.box);
         GUILayout.Label ("SyncVerse Voice demo: " + status);
+        GUILayout.Label ("Live stats: Window > SyncVerse > Voice Diagnostics");
         if (voice != null) {
             GUILayout.Label ($"Mic: {voice.MicrophoneState}   level {voice.InputLevelDb:0} dBFS   {(voice.IsTransmitting ? "TRANSMITTING" : "quiet")}");
             GUILayout.HorizontalSlider (Mathf.InverseLerp (-70f, 0f, voice.InputLevelDb), 0f, 1f);
