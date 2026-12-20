@@ -1,6 +1,6 @@
 {
   "name": "com.syncverse.voice",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "displayName": "SyncVerse Voice",
   "description": "Spatial voice chat for SyncVerse rooms. Opus (managed, Concentus) with voice activity detection or push-to-talk, a jitter buffer with loss concealment, per-player mute and volume, and a browser bridge so it also runs in WebGL builds. Packets ride the existing SyncVerse room connection: no extra server, no NAT traversal.",
   "unity": "2021.3",
@@ -8,7 +8,7 @@
   "changelogUrl": "https://github.com/simple-yet-efficient/syncverse-voice/blob/main/CHANGELOG.md",
   "licensesUrl": "https://github.com/simple-yet-efficient/syncverse-voice/blob/main/LICENSE.md",
   "dependencies": {
-    "com.syncverse.unity": "0.2.0",
+    "com.syncverse.unity": "0.5.1",
     "com.unity.modules.androidjni": "1.0.0",
     "com.unity.modules.audio": "1.0.0"
   },

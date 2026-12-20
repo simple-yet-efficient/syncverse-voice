@@ -4,6 +4,8 @@
     "references": [
         "SyncVerse",
         "SyncVerse.Voice",
+        "SyncVerse.Editor",
+        "SyncVerse.Voice.Editor",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

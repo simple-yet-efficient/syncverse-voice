@@ -1,9 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.2.2: editor panels
 
+Runtime API and voice packets unchanged. **Requires `com.syncverse.unity` 0.5.1** (its editor kit), so release and
+install the SDK 0.5.1 first.
+
+- Runtime effect of the new floor: the asmdef version define `SYNCVERSE_VOICE_GRANT` (SDK 0.3.0+) is now always set, so
+  Voice Pro token requests always ask the room server for a voice grant and post `{appId, grant}`, falling back to
+  `{appId, ticket}` only when no grant arrives within `GrantTimeoutSeconds`. Projects that stayed on SDK 0.2.x must
+  upgrade the SDK.
 - Declare the `com.unity.modules.androidjni` dependency. `UnityMicrophoneSource` uses `UnityEngine.Android.Permission`
   for the RECORD_AUDIO prompt, so Android builds failed with CS0103 in projects that don't enable that built-in module.
+- **Voice Setup** (Window > SyncVerse > Voice Setup): the SyncVerse setup wizard with the Voice Demo sample; opens by
+  itself once per project while the Voice Demo scene is missing.
+- **Voice Diagnostics** (Window > SyncVerse > Voice Diagnostics): microphone device and state, input level meter with
+  the voice activity threshold, mute and deafen toggles, who is speaking with a per-player mute, packets in/out per
+  second, tier. Before Play it lists the recording devices. Empty and error states say what to do (no microphone,
+  device not connected, permission denied, no voice in the scene).
+- Voice Demo sample: finds or creates the room "voice-demo", so a second editor or build joins the first.
+- EditMode tests for the diagnostics view-model and the empty/error state selection.
 
 ## 0.2.1: Voice Pro re-review fixes (N1, N5)
 

@@ -64,16 +64,22 @@ build player-android "$COMMON;UNITY_ANDROID;ENABLE_IL2CPP"
 build player-ios "$COMMON;UNITY_IOS;ENABLE_IL2CPP"
 build editor "$COMMON;UNITY_WEBGL;UNITY_EDITOR;UNITY_EDITOR_LINUX;ENABLE_MONO;UNITY_INCLUDE_TESTS" "${EDITOR[@]}"
 E="$OUT/editor"
+# The panels build on the SDK's editor kit (SyncVerse.Editor grants this package its internals).
+echo "== editor: SyncVerse.Editor (dependency, from $SDK)"
+"${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR" -out:"$E/SyncVerse.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
+  -r:"$E/SyncVerse.dll" -r:"$NEWTON" $(cs "$SDK/Editor")
 echo "== editor: SyncVerse.Voice.Editor"
 "${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR;UNITY_WEBGL" -out:"$E/SyncVerse.Voice.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
-  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" $(cs Editor)
+  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" -r:"$E/SyncVerse.Editor.dll" $(cs Editor)
 echo "== editor (iOS target): SyncVerse.Voice.Editor"
-"${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR;UNITY_IOS" -out:"$OUT/SyncVerse.Voice.Editor.ios.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
-  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" $(cs Editor)
+# Own folder, same file name: the assembly name must stay SyncVerse.Voice.Editor for the SDK's InternalsVisibleTo.
+mkdir -p "$OUT/ios"
+"${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR;UNITY_IOS" -out:"$OUT/ios/SyncVerse.Voice.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
+  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" -r:"$E/SyncVerse.Editor.dll" $(cs Editor)
 if [ ! -f "$NUNIT" ]; then echo "COMPILE OK (tests skipped: no nunit.framework.dll in this image; set NUNIT)"; exit 0; fi
 echo "== editor: SyncVerse.Voice.Tests.Editor"
 "${CSC[@]}" -t:library -define:"$COMMON;UNITY_EDITOR;UNITY_INCLUDE_TESTS" -out:"$E/SyncVerse.Voice.Tests.Editor.dll" "${BASE[@]}" "${ENGINE[@]}" "${EDITOR[@]}" \
-  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" -r:"$CONCENTUS" -r:"$NUNIT" $(cs Tests/Editor)
+  -r:"$E/SyncVerse.dll" -r:"$E/SyncVerse.Voice.dll" -r:"$E/SyncVerse.Editor.dll" -r:"$E/SyncVerse.Voice.Editor.dll" -r:"$CONCENTUS" -r:"$NUNIT" $(cs Tests/Editor)
 echo "COMPILE OK"
 
 # Optional: the native Pro backend against the LiveKit Unity SDK source (-v /path/to/client-sdk-unity:/livekit).
