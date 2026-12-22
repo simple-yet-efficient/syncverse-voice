@@ -10,7 +10,7 @@ namespace SyncVerse.Voice {
     /// </summary>
     public static class WebGLVoiceBridge {
 #if UNITY_WEBGL && !UNITY_EDITOR
-        [DllImport ("__Internal")] static extern int SyncVerseVoice_MicStart (int echoCancellation, int noiseSuppression, int autoGainControl);
+        [DllImport ("__Internal")] static extern int SyncVerseVoice_MicStart (int echoCancellation, int noiseSuppression, int autoGainControl, string device);
         [DllImport ("__Internal")] static extern void SyncVerseVoice_MicStop ();
         [DllImport ("__Internal")] static extern int SyncVerseVoice_MicState ();
         [DllImport ("__Internal")] static extern int SyncVerseVoice_SampleRate ();
@@ -24,7 +24,7 @@ namespace SyncVerse.Voice {
         [DllImport ("__Internal")] static extern void SyncVerseVoice_SetListener (float px, float py, float pz, float fx, float fy, float fz, float ux, float uy, float uz);
         public const bool IsAvailable = true;
 #else
-        static int SyncVerseVoice_MicStart (int echoCancellation, int noiseSuppression, int autoGainControl) { return 0; }
+        static int SyncVerseVoice_MicStart (int echoCancellation, int noiseSuppression, int autoGainControl, string device) { return 0; }
         static void SyncVerseVoice_MicStop () { }
         static int SyncVerseVoice_MicState () { return 0; }
         static int SyncVerseVoice_SampleRate () { return 48000; }
@@ -44,8 +44,10 @@ namespace SyncVerse.Voice {
         /// <summary>The browser AudioContext's rate (44100 or 48000 usually). Capture and playback both use it.</summary>
         public static int SampleRate => SyncVerseVoice_SampleRate ();
 
-        public static bool MicStart (bool echoCancellation, bool noiseSuppression, bool autoGainControl) {
-            return SyncVerseVoice_MicStart (echoCancellation ? 1 : 0, noiseSuppression ? 1 : 0, autoGainControl ? 1 : 0) != 0;
+        /// <param name="device">A browser <c>MediaDeviceInfo.deviceId</c> (from <c>navigator.mediaDevices.enumerateDevices()</c>
+        /// on the page); null or empty = the default input. A device that is gone falls back to the default.</param>
+        public static bool MicStart (bool echoCancellation, bool noiseSuppression, bool autoGainControl, string device = null) {
+            return SyncVerseVoice_MicStart (echoCancellation ? 1 : 0, noiseSuppression ? 1 : 0, autoGainControl ? 1 : 0, device ?? "") != 0;
         }
 
         public static void MicStop () { SyncVerseVoice_MicStop (); }
@@ -94,8 +96,8 @@ namespace SyncVerse.Voice {
         public string Error => State == MicrophoneState.Failed ? "Microphone permission denied or no device (see the browser console)" : null;
 
         public void Start (string device) {
-            // Device selection in browsers goes through the permission prompt; `device` is ignored.
-            started = WebGLVoiceBridge.MicStart (EchoCancellation, NoiseSuppression, AutoGainControl);
+            // `device` is a browser deviceId; the page lists them (enumerateDevices). Empty = the browser's default.
+            started = WebGLVoiceBridge.MicStart (EchoCancellation, NoiseSuppression, AutoGainControl, device);
         }
 
         public void Stop () {

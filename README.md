@@ -33,6 +33,7 @@ voice.SetPlayerVolume (player.Id, 0.5f);
 voice.SetPlayerMuted (player.Id, true);
 voice.OnPlayerSpeakingChanged += (id, speaking) => nameplates[id].ShowSpeaker (speaking);
 voice.AvatarResolver = p => avatars[p.Id].head;  // optional: where each player's voice comes from
+voice.SetMicrophoneDevice (deviceName);  // input picker; restarts capture if the mic is on ("" = default)
 ```
 
 Useful fields: `MuteSelf`, `Deafen`, `VadThresholdDb`, `VadHangoverMs`, `SpatialBlend` (0 for flat radio-style voice),
@@ -42,7 +43,9 @@ packet, jitter buffer).
 Platform notes:
 
 - WebGL: the browser asks for the microphone on first use and gives you its echo cancellation. Audio starts after the
-  first click or key press (autoplay rules).
+  first click or key press (autoplay rules). For an input picker, list `audioinput` devices on the page with
+  `navigator.mediaDevices.enumerateDevices()` (labels appear once the mic is allowed) and pass the chosen `deviceId` to
+  `SetMicrophoneDevice`; an id that is gone falls back to the default input.
 - Android: the `RECORD_AUDIO` prompt is shown when the microphone starts.
 - iOS: set Microphone Usage Description and tick "Prepare iOS for Recording" in Player Settings.
 - Desktop and mobile have no echo cancellation. Use headphones, or push-to-talk.

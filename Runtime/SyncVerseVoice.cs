@@ -43,7 +43,7 @@ namespace SyncVerse.Voice {
 
         [Header ("Microphone")]
         public bool AutoStartMicrophone = true;
-        [Tooltip ("Empty = default device. Ignored on WebGL (the browser asks).")]
+        [Tooltip ("Empty = default device. On WebGL a browser deviceId (enumerateDevices); change it at runtime with SetMicrophoneDevice.")]
         public string MicrophoneDevice = "";
 
         [Header ("Playback")]
@@ -145,6 +145,20 @@ namespace SyncVerse.Voice {
             micErrorReported = false;
             if (UsingPro) return; // Pro captures through its backend (see SyncProFrame)
             Microphone?.Start (MicrophoneDevice);
+        }
+
+        /// <summary>
+        /// Picks the capture device: a name from <c>UnityEngine.Microphone.devices</c>, or on WebGL a browser
+        /// <c>MediaDeviceInfo.deviceId</c>; null or empty = the default. If the microphone is on it restarts on the new
+        /// device at once (mute and push-to-talk are kept). Relay voice only: Voice Pro keeps its own input.
+        /// </summary>
+        public void SetMicrophoneDevice (string device) {
+            device ??= "";
+            if (device == MicrophoneDevice) return;
+            MicrophoneDevice = device;
+            if (!micStartRequested || UsingPro) return;
+            StopMicrophone ();
+            StartMicrophone ();
         }
 
         public void StopMicrophone () {

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Microphone input picker: `SyncVerseVoice.SetMicrophoneDevice (device)` switches the capture device and restarts
+  capture at once if the mic is on. On WebGL `device` is now honoured as a browser `deviceId`
+  (`getUserMedia` with `deviceId: {exact}`) instead of being ignored; an unplugged or unknown id falls back to the
+  default input. `WebGLVoiceBridge.MicStart` takes an optional `device`.
+- WebGL: a stop, or a newer start, makes a pending microphone request stale, so a quick device switch never attaches
+  the previous device's stream.
 - Declare the `com.unity.modules.androidjni` dependency. `UnityMicrophoneSource` uses `UnityEngine.Android.Permission`
   for the RECORD_AUDIO prompt, so Android builds failed with CS0103 in projects that don't enable that built-in module.
 
