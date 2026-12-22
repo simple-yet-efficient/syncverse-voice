@@ -18,6 +18,8 @@ ${noWorklet ? 'Object.defineProperty(BaseAudioContext.prototype, "audioWorklet",
 var LibraryManager = { library: {} };
 function mergeInto(target, obj) { Object.assign(target, obj); }
 function autoAddDeps() {}
+// Unity passes a C# string as a pointer into the heap; the test passes JS strings (or 0 for null) straight through.
+function UTF8ToString(p) { return typeof p === "string" ? p : ""; }
 var HEAPF32 = new Float32Array(1 << 16);
 </script><script>${lib}</script><script>
 var L = LibraryManager.library;
@@ -61,6 +63,32 @@ window.run = async function () {
         streams.length === 3 && streams.every(function (s) { return s === SVV.mic.stream || s.getTracks().every(function (t) { return t.readyState === "ended"; }); });
     L.SyncVerseVoice_MicStop();
 
+    // Input device: empty asks for the default, an id asks for exactly that device, a stale id (unplugged, or saved
+    // in another browser) falls back to the default instead of failing.
+    var asked = [];
+    navigator.mediaDevices.getUserMedia = function (c) { asked.push(c.audio.deviceId); return gum(c); };
+    var waitRunning = async function () { for (var w = 0; w < 50 && L.SyncVerseVoice_MicState() === 1; w++) await sleep(100); return L.SyncVerseVoice_MicState(); };
+    var inputs = (await navigator.mediaDevices.enumerateDevices()).filter(function (d) { return d.kind === "audioinput" && d.deviceId && d.deviceId !== "default"; });
+    out.inputCount = inputs.length;
+    L.SyncVerseVoice_MicStart(1, 1, 1, 0);
+    out.defaultState = await waitRunning();
+    out.defaultAsked = asked.slice();
+    L.SyncVerseVoice_MicStop();
+    asked.length = 0;
+    var pick = inputs.length ? inputs[inputs.length - 1].deviceId : "";
+    L.SyncVerseVoice_MicStart(1, 1, 1, pick);
+    out.pickState = await waitRunning();
+    out.pickAsked = asked.slice();
+    out.pickTrackDevice = SVV.mic.stream ? SVV.mic.stream.getAudioTracks()[0].getSettings().deviceId : null;
+    out.pick = pick;
+    L.SyncVerseVoice_MicStop();
+    asked.length = 0;
+    L.SyncVerseVoice_MicStart(1, 1, 1, "no-such-device");
+    out.staleState = await waitRunning();
+    out.staleAsked = asked.slice();
+    L.SyncVerseVoice_MicStop();
+    navigator.mediaDevices.getUserMedia = gum;
+
     for (var j = 0; j < 4800; j++) HEAPF32[j] = Math.sin(j / 10) * 0.2;
     L.SyncVerseVoice_OutCreate(7);
     L.SyncVerseVoice_OutSetParams(7, 0.8, 1, 1, 30);
@@ -102,6 +130,9 @@ window.run = async function () {
             ["mic stops", r.micStateAfterStop === 0],
             ["stop during the prompt stays stopped", r.stoppedDuringPrompt],
             ["stop + start runs once", r.restartRunning],
+            ["default device: no deviceId constraint", r.defaultState === 2 && r.defaultAsked.length === 1 && r.defaultAsked[0] === undefined],
+            ["chosen device: exact deviceId", r.inputCount > 0 && r.pickState === 2 && r.pickAsked.length === 1 && r.pickAsked[0] && r.pickAsked[0].exact === r.pick && r.pickTrackDevice === r.pick],
+            ["stale device falls back to the default", r.staleState === 2 && r.staleAsked.length === 2 && r.staleAsked[0].exact === "no-such-device" && r.staleAsked[1] === undefined],
             ["push counts as buffered", r.bufferedAfterPush === 4800],
             ["player drains", r.bufferedLater < 4800],
             ["destroy forgets the speaker", r.bufferedAfterDestroy === 0],

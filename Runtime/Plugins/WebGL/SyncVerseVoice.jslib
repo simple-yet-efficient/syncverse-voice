@@ -13,7 +13,7 @@ var SyncVerseVoiceLib = {
         ctx: null,
         rate: 0,
         workletReady: null,
-        mic: { state: 0, stream: null, source: null, node: null, ring: null, read: 0, count: 0 },
+        mic: { state: 0, gen: 0, stream: null, source: null, node: null, ring: null, read: 0, count: 0 },
         outs: {},
         captureCode:
             "class SvvCapture extends AudioWorkletProcessor {" +
@@ -81,20 +81,30 @@ var SyncVerseVoiceLib = {
         out: function (id) { return SVV.outs[id]; },
     },
 
-    SyncVerseVoice_MicStart: function (echo, noise, agc) {
+    // device: a MediaDeviceInfo.deviceId (pointer to a UTF-8 string, 0 or "" = the browser's default input). A device
+    // that is gone (unplugged, or an id saved in another browser) falls back to the default instead of failing.
+    SyncVerseVoice_MicStart: function (echo, noise, agc, device) {
         var ctx = SVV.context();
         if (!ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { SVV.mic.state = 3; return 0; }
         var m = SVV.mic;
         if (m.state === 1 || m.state === 2) return 1;
         m.state = 1;
+        var gen = ++m.gen; // a stop or a newer start makes this request stale (a quick device switch is stop + start)
         m.ring = new Float32Array(ctx.sampleRate); // 1 s
         m.read = 0; m.count = 0;
-        navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: !!echo, noiseSuppression: !!noise, autoGainControl: !!agc, channelCount: 1 },
-            video: false,
+        var id = device ? UTF8ToString(device) : "";
+        var ask = function (deviceId) {
+            var audio = { echoCancellation: !!echo, noiseSuppression: !!noise, autoGainControl: !!agc, channelCount: 1 };
+            if (deviceId) audio.deviceId = { exact: deviceId };
+            return navigator.mediaDevices.getUserMedia({ audio: audio, video: false });
+        };
+        ask(id).catch(function (e) {
+            if (!id || gen !== m.gen || !e || (e.name !== "OverconstrainedError" && e.name !== "NotFoundError")) throw e;
+            console.warn("[SyncVerse Voice] microphone '" + id + "' not found, using the default input");
+            return ask("");
         }).then(function (stream) {
             return SVV.workletReady.then(function (worklet) {
-                if (m.state !== 1) { stream.getTracks().forEach(function (t) { t.stop(); }); return; } // stopped meanwhile
+                if (gen !== m.gen) { stream.getTracks().forEach(function (t) { t.stop(); }); return; } // stopped or restarted meanwhile
                 m.stream = stream;
                 m.source = ctx.createMediaStreamSource(stream);
                 if (worklet) {
@@ -110,6 +120,7 @@ var SyncVerseVoiceLib = {
                 m.state = 2;
             });
         }).catch(function (e) {
+            if (gen !== m.gen) return;
             console.warn("[SyncVerse Voice] microphone unavailable", e);
             m.state = 3;
         });
@@ -123,6 +134,7 @@ var SyncVerseVoiceLib = {
         if (m.stream) m.stream.getTracks().forEach(function (t) { t.stop(); });
         m.source = null; m.node = null; m.stream = null; m.count = 0; m.read = 0;
         m.state = 0;
+        m.gen++;
     },
 
     SyncVerseVoice_MicState: function () { return SVV.mic.state; },
